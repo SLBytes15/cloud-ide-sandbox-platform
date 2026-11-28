@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import type { WorkspaceSummary, FileTreeItem, FileNode } from '@cloud-ide/shared';
 import {
   mockWorkspaceSummaries,
@@ -13,7 +13,14 @@ import { ExecutionPanel } from './ExecutionPanel.js';
 import { Code2, Play, Save, Terminal as TerminalIcon, Cpu } from 'lucide-react';
 import { getLanguageFromPath } from '../utils/language.js';
 import { executeWasmFallback } from '../utils/wasmeval.js';
-import type { ExecutionUiStatus } from '../utils/executionState.js';
+import type { ExecutionResult } from '../utils/executionState.js';
+import type { ExecutionFlowState, ExecutionRunContext } from '../utils/executionFlow.js';
+import {
+  beginExecutionFlow,
+  createExecutionFlowState,
+  failExecutionFlow,
+  resolveExecutionFlow,
+} from '../utils/executionFlow.js';
 import {
   createWorkspaceEditorState,
   removeFileTreeItem,
@@ -26,7 +33,12 @@ type WorkspaceFileLoadState =
   | { status: 'ready' }
   | { status: 'error'; message: string };
 
-export const CloudIde: React.FC = () => {
+export interface CloudIdeProps {
+  /** Internal UI adapter; this is not an HTTP request shape or a live API integration. */
+  execute?: (context: ExecutionRunContext) => Promise<ExecutionResult>;
+}
+
+export const CloudIde: React.FC<CloudIdeProps> = ({ execute }) => {
   const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>(mockWorkspaceSummaries);
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>(mockWorkspaceSummaries[0]?.id || '');
   const [workspaceEditors, setWorkspaceEditors] = useState(() => new Map([
@@ -45,7 +57,8 @@ export const CloudIde: React.FC = () => {
   const [statusMessage, setStatusMessage] = useState<string>('Ready');
   const [showTerminal, setShowTerminal] = useState<boolean>(true);
   const [showExecutionPanel, setShowExecutionPanel] = useState(false);
-  const executionStatus: ExecutionUiStatus = 'idle';
+  const [executionFlow, setExecutionFlow] = useState<ExecutionFlowState>(createExecutionFlowState);
+  const executionFlowRef = useRef(executionFlow);
 
   // Load workspaces from backend API on mount
   useEffect(() => {
@@ -148,6 +161,34 @@ export const CloudIde: React.FC = () => {
   const handleSaveActiveFile = () => {
     if (!activeTabPath) return;
     setStatusMessage(`Not saved: ${activeTabPath} is only stored in this browser session.`);
+  };
+
+  const handleRunActiveFile = async () => {
+    if (!execute || !activeTabPath) return;
+    const started = beginExecutionFlow(executionFlowRef.current);
+    if (started === executionFlowRef.current) return;
+
+    executionFlowRef.current = started;
+    setExecutionFlow(started);
+    setShowExecutionPanel(true);
+    const requestId = started.requestId;
+    const context: ExecutionRunContext = {
+      workspaceId: activeWorkspaceId,
+      filePath: activeTabPath,
+      content: activeContent,
+      runtime: activeWorkspace?.runtime || 'node',
+    };
+
+    try {
+      const result = await execute(context);
+      const next = resolveExecutionFlow(executionFlowRef.current, requestId, result);
+      executionFlowRef.current = next;
+      setExecutionFlow(next);
+    } catch {
+      const next = failExecutionFlow(executionFlowRef.current, requestId);
+      executionFlowRef.current = next;
+      setExecutionFlow(next);
+    }
   };
 
   const handleCreateFile = (name: string, isDirectory: boolean) => {
@@ -273,9 +314,10 @@ export const CloudIde: React.FC = () => {
           </button>
           <button
             className="toolbar-btn success-btn"
-            title="Disabled until the execution API contract and isolated runtime are agreed"
-            disabled
-            aria-label="Run active file (disabled: execution contract pending)"
+            onClick={handleRunActiveFile}
+            title={execute ? 'Run the active file' : 'Disabled until the execution API contract and runtime adapter are approved'}
+            disabled={!execute || !activeTabPath || executionFlow.status === 'pending' || executionFlow.status === 'running'}
+            aria-label={execute ? 'Run active file' : 'Run active file (execution adapter unavailable)'}
           >
             <Play size={14} />
             <span>Run</span>
@@ -319,9 +361,12 @@ export const CloudIde: React.FC = () => {
 
           {showExecutionPanel && (
             <ExecutionPanel
-              status={executionStatus}
+              status={executionFlow.status}
+              result={executionFlow.result}
+              requestError={executionFlow.requestError}
               workspaceId={activeWorkspaceId}
               filePath={activeTabPath || 'No file selected'}
+              onRun={execute ? handleRunActiveFile : undefined}
               onClose={() => setShowExecutionPanel(false)}
             />
           )}
