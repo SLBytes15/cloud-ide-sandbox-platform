@@ -177,3 +177,21 @@ test('execution errors can be retried and stale responses are ignored', () => {
   assert.equal(completed.status, 'completed');
   assert.equal(completed.result.output, '');
 });
+
+test('execution success and failure results retain the supplied status and output fields', () => {
+  const first = beginExecutionFlow(createExecutionFlowState());
+  const succeeded = resolveExecutionFlow(first, first.requestId, {
+    status: 'completed', output: '42', exitCode: 0, durationMs: 5,
+  });
+  assert.equal(succeeded.status, 'completed');
+  assert.equal(succeeded.result.output, '42');
+  assert.equal(succeeded.result.exitCode, 0);
+
+  const second = beginExecutionFlow(succeeded);
+  const failed = resolveExecutionFlow(second, second.requestId, {
+    status: 'failed', output: '', error: 'SyntaxError', exitCode: 1, durationMs: 3,
+  });
+  assert.equal(failed.status, 'failed');
+  assert.equal(failed.result.error, 'SyntaxError');
+  assert.equal(failed.result.exitCode, 1);
+});
