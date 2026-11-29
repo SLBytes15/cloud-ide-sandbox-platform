@@ -37,8 +37,9 @@ The Node test suite uses explicit fake adapters and mock managers:
 - fake-adapter success;
 - fake-adapter failure;
 - fake-adapter timeout and abort;
-- fake-adapter health preflight, invalid configuration, sanitized failures, and late completion after timeout;
-- fake-adapter cleanup assertions and mock-manager repeated cleanup;
-- a check that the execution runner rejects requests rather than running code on the host.
+- fake-adapter health preflight, incomplete adapters, invalid configuration, sanitized failures, and late or duplicate completion;
+- cleanup after partial adapter initialization, plus cleanup assertions and repeated mock-manager cleanup;
+- mock lifecycle duplicate-start behavior;
+- a tripwire test that the execution runner rejects requests without invoking Node.js host process APIs.
 
-These tests verify orchestration and mock behavior only. They are **not Docker integration tests** and do not demonstrate sandbox security.
+These tests verify orchestration and mock behavior only. The host-process tripwire checks that the current denied runner path does not call the monitored APIs; it is not evidence of container execution. The tests are **not Docker integration tests** and do not demonstrate sandbox security.

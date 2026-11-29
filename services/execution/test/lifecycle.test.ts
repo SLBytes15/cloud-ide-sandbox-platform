@@ -4,8 +4,6 @@ import { MockContainerLifecycleManager } from '../src/mockManager.js';
 import { DEFAULT_ISOLATION_LIMITS, getDockerHostConfig } from '../src/dockerDefaults.js';
 
 describe('Mock container lifecycle and requested Docker configuration (ADR-009)', () => {
-  const manager = new MockContainerLifecycleManager();
-
   it('builds the expected resource and security settings', () => {
     assert.equal(DEFAULT_ISOLATION_LIMITS.memoryBytes, 536870912); // 512MB
     assert.equal(DEFAULT_ISOLATION_LIMITS.nanoCpus, 1000000000); // 1.0 vCPU
@@ -22,6 +20,7 @@ describe('Mock container lifecycle and requested Docker configuration (ADR-009)'
   });
 
   it('should create an ephemeral container instance in created state', async () => {
+    const manager = new MockContainerLifecycleManager();
     const container = await manager.createContainer({
       workspaceId: 'ws_test_week1',
       runtime: 'node',
@@ -35,6 +34,7 @@ describe('Mock container lifecycle and requested Docker configuration (ADR-009)'
   });
 
   it('should start and transition container to running state', async () => {
+    const manager = new MockContainerLifecycleManager();
     const container = await manager.createContainer({
       workspaceId: 'ws_test_week1',
       runtime: 'python',
@@ -45,7 +45,23 @@ describe('Mock container lifecycle and requested Docker configuration (ADR-009)'
     assert.ok(started.startedAt);
   });
 
+  it('treats a duplicate start as idempotent in the mock lifecycle manager', async () => {
+    const manager = new MockContainerLifecycleManager();
+    const container = await manager.createContainer({
+      workspaceId: 'ws_test_duplicate_start',
+      runtime: 'node',
+    });
+
+    const started = await manager.startContainer(container.id);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const duplicateStart = await manager.startContainer(container.id);
+
+    assert.equal(duplicateStart.state, 'running');
+    assert.equal(duplicateStart.startedAt?.getTime(), started.startedAt?.getTime());
+  });
+
   it('should stop and remove container cleanly', async () => {
+    const manager = new MockContainerLifecycleManager();
     const container = await manager.createContainer({
       workspaceId: 'ws_test_week1',
       runtime: 'cpp',
@@ -64,14 +80,15 @@ describe('Mock container lifecycle and requested Docker configuration (ADR-009)'
   });
 
   it('should cleanup all active containers during shutdown', async () => {
+    const manager = new MockContainerLifecycleManager();
     await manager.createContainer({ workspaceId: 'ws_1', runtime: 'node' });
     await manager.createContainer({ workspaceId: 'ws_2', runtime: 'go' });
 
     const activeBefore = await manager.listActiveContainers();
-    assert.ok(activeBefore.length >= 2);
+    assert.equal(activeBefore.length, 2);
 
     const cleaned = await manager.cleanupAll();
-    assert.ok(cleaned >= 2);
+    assert.equal(cleaned, 2);
 
     const activeAfter = await manager.listActiveContainers();
     assert.equal(activeAfter.length, 0);

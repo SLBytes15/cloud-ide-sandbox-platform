@@ -197,3 +197,24 @@ This dated update supplements the 2026-11-24 review; it does not change the Dock
 | Docker/container integration, container process execution, real stream collection, and isolation tests | Not run; no Docker verification is claimed |
 
 These results verify local orchestration logic only. They do not prove container behavior, isolation, or escape resistance. No shared API/status contract was changed.
+
+## 12. Verification refresh - 2026-11-29
+
+### Branch and review evidence
+
+- Work was performed on `mahak`, starting at `e6289c5` (`fix(execution): fail closed on unhealthy runtime adapters`); the local branch matched `origin/mahak` before edits.
+- PR #15 is merged. GitHub reported no workflow runs, check runs, or commit statuses for its head SHA during this review; the earlier PR validation claims are therefore not independently confirmed by CI.
+- The source search for host-process APIs in `services`, `apps`, and `packages` found only the execution test's tripwire. No production TypeScript/JavaScript source in those trees imports or calls the searched Node.js child-process APIs.
+
+### Local verification
+
+| Evidence type | Command or coverage | Result |
+|---|---|---|
+| Unit tests | `npm test --workspace=@cloud-ide/execution` | Passed: 21 tests, 0 failures |
+| Fake-adapter orchestration tests | Missing/incomplete/unavailable adapters, unhealthy checks, partial run initialization failure, timeout abort, cleanup, sanitized errors, stale timeout completion, duplicate completion | Passed as part of the 21-test suite |
+| Mock lifecycle tests | Duplicate start and isolated, repeated `cleanupAll()` behavior | Passed; mock manager only |
+| Host-process denial test | Monitored `exec`, `execFile`, `execFileSync`, `execSync`, `fork`, `spawn`, and `spawnSync` while the unconfigured runner rejected the request | Passed; no monitored API was invoked |
+| Typecheck | `npm run typecheck` | Passed across shared, execution, API, and web workspaces |
+| Build | `npm run build` | Passed across shared, execution, API, and web workspaces; Vite reported the existing large-chunk warning |
+
+These are local unit/fake/mock checks. No Docker setup or daemon was used. Container execution, Docker integration, real stream collection, runtime isolation, and escape resistance remain untested and unverified.
