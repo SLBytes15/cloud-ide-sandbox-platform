@@ -553,6 +553,39 @@
   color: #ff7b72;
 }
 
+.execution-panel-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex: 0 0 auto;
+}
+
+.execution-run-button {
+  padding: 0.3rem 0.65rem;
+  border: 1px solid #484f58;
+  border-radius: 4px;
+  background: #161b22;
+  color: #c9d1d9;
+  font-size: 0.72rem;
+  font: inherit;
+  cursor: pointer;
+}
+
+.execution-run-button[aria-disabled='true'] {
+  color: #8b949e;
+  cursor: progress;
+}
+
+.execution-run-button:hover:not([aria-disabled='true']) {
+  border-color: #8b949e;
+  background: #21262d;
+}
+
+.execution-run-button:focus-visible {
+  outline: 2px solid #58a6ff;
+  outline-offset: 2px;
+}
+
 .execution-panel-message {
   flex: 1;
   overflow: auto;

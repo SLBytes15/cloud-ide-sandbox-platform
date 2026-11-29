@@ -72,7 +72,21 @@ test('fake-adapter success captures stdout, stderr, exit code, and cleanup', asy
 });
 
 test('fake-adapter failure records status and cleans up', async () => {
-  const adapter = new FakeRuntimeAdapter(new Error('adapter failed'));
+  let initialized = false;
+  let cleanupCount = 0;
+  const adapter: RuntimeAdapter = {
+    async isAvailable() {
+      return true;
+    },
+    async run() {
+      initialized = true;
+      throw new Error('C:\\host\\private\\adapter details');
+    },
+    async cleanup() {
+      assert.equal(initialized, true);
+      cleanupCount++;
+    }
+  };
   const manager = new ExecutionJobManager(() => 'job-failed');
   const runtime = new ExecutionRuntime(adapter, manager);
 
@@ -80,7 +94,8 @@ test('fake-adapter failure records status and cleans up', async () => {
 
   assert.equal(job.status, 'failed');
   assert.equal(job.error, 'Execution failed');
-  assert.deepEqual(adapter.cleanedUp, ['job-failed']);
+  assert.equal(cleanupCount, 1);
+  assert.doesNotMatch(job.error, /C:\\host|private|adapter details/);
 });
 
 test('fake-adapter cleanup failure is recorded without throwing to the caller', async () => {
@@ -175,6 +190,45 @@ test('missing or unavailable runtime is rejected before job creation or executio
   assert.equal(cleanupCount, 0);
 });
 
+test('incomplete runtime adapters are rejected before creating a job or running code', async () => {
+  let runCount = 0;
+  let cleanupCount = 0;
+  let idCount = 0;
+  const manager = new ExecutionJobManager(() => {
+    idCount++;
+    return `job-${idCount}`;
+  });
+  const malformedAdapters: RuntimeAdapter[] = [];
+
+  for (const missingMethod of ['isAvailable', 'run', 'cleanup'] as const) {
+    const adapter: RuntimeAdapter = {
+      async isAvailable() {
+        return true;
+      },
+      async run() {
+        runCount++;
+        return { exitCode: 0, stdout: '', stderr: '' };
+      },
+      async cleanup() {
+        cleanupCount++;
+      }
+    };
+    Object.defineProperty(adapter, missingMethod, { value: undefined });
+    malformedAdapters.push(adapter);
+  }
+
+  for (const adapter of malformedAdapters) {
+    await assert.rejects(
+      new ExecutionRuntime(adapter, manager).execute({ workspaceId: 'ws-1', command: 'must not run' }),
+      { code: 'RUNTIME_UNAVAILABLE', statusCode: 503 }
+    );
+  }
+
+  assert.equal(idCount, 0);
+  assert.equal(runCount, 0);
+  assert.equal(cleanupCount, 0);
+});
+
 test('runtime health-check failures are sanitized and fail closed', async () => {
   let runCount = 0;
   const adapter: RuntimeAdapter = {
@@ -247,4 +301,39 @@ test('late adapter completion after timeout cannot replace the terminal timeout 
   assert.equal(manager.get('job-late-completion')?.status, 'timeout');
   assert.equal(manager.get('job-late-completion')?.stdout, '');
   assert.equal(cleanupCount, 1);
+});
+
+test('duplicate adapter completions keep the first result and clean up once', async () => {
+  let resolveRun: ((result: RuntimeResult) => void) | undefined;
+  let cleanupCount = 0;
+  const adapter: RuntimeAdapter = {
+    async isAvailable() {
+      return true;
+    },
+    run() {
+      return new Promise((resolve) => {
+        resolveRun = resolve;
+      });
+    },
+    async cleanup() {
+      cleanupCount++;
+    }
+  };
+  const manager = new ExecutionJobManager(() => 'job-duplicate-completion');
+  const runtime = new ExecutionRuntime(adapter, manager);
+  const execution = runtime.execute({ workspaceId: 'ws-1', command: 'wait' });
+
+  while (!resolveRun) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  resolveRun({ exitCode: 0, stdout: 'first result', stderr: '' });
+  resolveRun({ exitCode: 1, stdout: 'duplicate result', stderr: 'late error' });
+
+  const job = await execution;
+  assert.equal(job.status, 'completed');
+  assert.equal(job.exitCode, 0);
+  assert.equal(job.stdout, 'first result');
+  assert.equal(job.stderr, '');
+  assert.equal(cleanupCount, 1);
+  assert.equal(manager.get(job.id)?.stdout, 'first result');
 });

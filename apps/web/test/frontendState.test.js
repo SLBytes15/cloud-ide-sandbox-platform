@@ -17,6 +17,12 @@ import {
   adaptExecutionJob,
   getExecutionStatusLabel,
 } from '../src/utils/executionState.js';
+import {
+  beginExecutionFlow,
+  createExecutionFlowState,
+  failExecutionFlow,
+  resolveExecutionFlow,
+} from '../src/utils/executionFlow.js';
 
 test('workspace buffers and tabs remain isolated for identical paths', () => {
   let states = new Map([
@@ -143,4 +149,49 @@ test('shared execution jobs adapt into the panel without inventing pending resul
     status: 'failed',
     result: { jobId: 'job-1', status: 'failed', output: '', error: 'SyntaxError', exitCode: 1, durationMs: 7 },
   });
+});
+
+test('execution flow prevents duplicate submissions while pending', () => {
+  const pending = beginExecutionFlow(createExecutionFlowState());
+  assert.equal(pending.status, 'pending');
+  assert.equal(pending.requestId, 1);
+  assert.equal(beginExecutionFlow(pending), pending);
+});
+
+test('execution errors can be retried and stale responses are ignored', () => {
+  const firstRequest = beginExecutionFlow(createExecutionFlowState());
+  const failed = failExecutionFlow(firstRequest, firstRequest.requestId);
+  assert.equal(failed.status, 'request-error');
+  assert.match(failed.requestError, /connection/);
+
+  const retry = beginExecutionFlow(failed);
+  assert.equal(retry.status, 'pending');
+  assert.equal(retry.requestId, 2);
+  assert.equal(resolveExecutionFlow(retry, firstRequest.requestId, {
+    status: 'completed', output: 'stale', exitCode: 0, durationMs: 1,
+  }), retry);
+
+  const completed = resolveExecutionFlow(retry, retry.requestId, {
+    status: 'completed', output: '', exitCode: 0, durationMs: 2,
+  });
+  assert.equal(completed.status, 'completed');
+  assert.equal(completed.result.output, '');
+});
+
+test('execution success and failure results retain the supplied status and output fields', () => {
+  const first = beginExecutionFlow(createExecutionFlowState());
+  const succeeded = resolveExecutionFlow(first, first.requestId, {
+    status: 'completed', output: '42', exitCode: 0, durationMs: 5,
+  });
+  assert.equal(succeeded.status, 'completed');
+  assert.equal(succeeded.result.output, '42');
+  assert.equal(succeeded.result.exitCode, 0);
+
+  const second = beginExecutionFlow(succeeded);
+  const failed = resolveExecutionFlow(second, second.requestId, {
+    status: 'failed', output: '', error: 'SyntaxError', exitCode: 1, durationMs: 3,
+  });
+  assert.equal(failed.status, 'failed');
+  assert.equal(failed.result.error, 'SyntaxError');
+  assert.equal(failed.result.exitCode, 1);
 });
