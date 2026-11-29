@@ -41,6 +41,10 @@ export class MockContainerLifecycleManager implements IContainerLifecycleManager
       throw new Error(`Container ${containerId} not found`);
     }
 
+    if (instance.state === 'running') {
+      return instance;
+    }
+
     instance.state = 'running';
     instance.startedAt = new Date();
 
