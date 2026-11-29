@@ -12,6 +12,7 @@ interface ExecutionPanelProps {
   workspaceId: string;
   filePath: string;
   onClose: () => void;
+  onRun?: () => void;
 }
 
 export const ExecutionPanel: React.FC<ExecutionPanelProps> = ({
@@ -22,11 +23,20 @@ export const ExecutionPanel: React.FC<ExecutionPanelProps> = ({
   workspaceId,
   filePath,
   onClose,
+  onRun,
 }) => {
   const jobState = job ? adaptExecutionJob(job) : undefined;
   const displayStatus = jobState?.status ?? status ?? 'idle';
   const displayResult = jobState?.result ?? result;
   const outputSections = displayResult ? getExecutionOutputSections(displayResult) : null;
+  const isInFlight = displayStatus === 'pending' || displayStatus === 'running';
+  const actionLabel = isInFlight
+    ? 'Running…'
+    : displayStatus === 'request-error'
+      ? 'Retry'
+      : displayStatus === 'idle'
+        ? 'Run'
+        : 'Run again';
 
   return (
     <section className="execution-panel" aria-label="Script execution results">
@@ -38,18 +48,37 @@ export const ExecutionPanel: React.FC<ExecutionPanelProps> = ({
           </span>
           <span className="execution-source">{workspaceId} · {filePath}</span>
         </div>
-        <button type="button" className="icon-btn" onClick={onClose} aria-label="Hide execution results" title="Hide execution results">
-          <X size={14} />
-        </button>
+        <div className="execution-panel-actions">
+          {onRun && (
+            <button
+              type="button"
+              className="execution-run-button"
+              aria-label={actionLabel === 'Retry' ? 'Retry execution' : actionLabel === 'Run again' ? 'Run active file again' : actionLabel}
+              aria-disabled={isInFlight}
+              onClick={() => { if (!isInFlight) onRun(); }}
+            >
+              {actionLabel}
+            </button>
+          )}
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="Hide execution results" title="Hide execution results">
+            <X size={14} />
+          </button>
+        </div>
       </header>
 
       {displayStatus === 'running' || displayStatus === 'pending' ? (
-        <div className="execution-panel-message" role="status">Waiting for the execution API to finish…</div>
+        <div className="execution-panel-message" role="status">
+          <span>Execution is in progress…</span>
+        </div>
       ) : displayStatus === 'request-error' ? (
-        <div className="execution-panel-message execution-panel-error" role="alert">{requestError || 'The execution request failed.'}</div>
+        <div className="execution-panel-message execution-panel-error" role="alert">
+          <span>{requestError || 'The execution request failed.'}</span>
+        </div>
       ) : displayStatus === 'idle' ? (
         <div className="execution-panel-message">
-          Run is disabled while the team agrees on the execution API contract and isolated runtime. No code has been sent to the backend.
+          {onRun
+            ? 'The execution adapter is ready. Run the active file when you are ready.'
+            : 'Run is disabled while the team agrees on the execution API contract and isolated runtime. No code has been sent to the backend.'}
         </div>
       ) : displayResult && outputSections ? (
         <div className="execution-panel-content">
