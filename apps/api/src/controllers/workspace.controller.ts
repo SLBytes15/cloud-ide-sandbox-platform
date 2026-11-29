@@ -1,7 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { Workspace } from '../models/workspace.model.js';
 import { FileModel } from '../models/file.model.js';
-import { deleteFallbackFilesByWorkspace } from './file.controller.js';
+import { inMemoryFiles, deleteFallbackFilesByWorkspace } from './file.controller.js';
 import { validateCreateWorkspaceDTO } from '../utils/workspaceValidation.js';
 import { ValidationError, NotFoundError, BadRequestError } from '../utils/errors.js';
 import { sendSuccess } from '../utils/apiResponse.js';
@@ -9,7 +9,7 @@ import { isDatabaseConnected } from '../config/database.js';
 import type { WorkspaceSummary, WorkspaceRuntime } from '@cloud-ide/shared';
 
 // In-memory fallback cache when running in degraded database mode (e.g. initial dev without local Mongo)
-const inMemoryWorkspaces = new Map<string, WorkspaceSummary>();
+export const inMemoryWorkspaces = new Map<string, WorkspaceSummary>();
 
 function getDefaultTemplateFiles(workspaceId: string, runtime: WorkspaceRuntime) {
   switch (runtime) {
@@ -114,6 +114,25 @@ export async function createWorkspace(req: Request, res: Response, next: NextFun
         updatedAt: new Date().toISOString(),
       };
       inMemoryWorkspaces.set(generatedId, fallbackDoc);
+
+      // Seed default template files for runtime in fallback store
+      const defaultFiles = getDefaultTemplateFiles(generatedId, runtime);
+      inMemoryFiles.set(
+        generatedId,
+        defaultFiles.map((df, idx) => ({
+          id: `file_${Date.now()}_${idx}`,
+          workspaceId: generatedId,
+          name: df.name,
+          path: df.path,
+          type: df.type,
+          parentId: null,
+          size: df.size,
+          content: df.content,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        }))
+      );
+
       return sendSuccess(res, fallbackDoc, 'Workspace created in fallback store', 201);
     }
 

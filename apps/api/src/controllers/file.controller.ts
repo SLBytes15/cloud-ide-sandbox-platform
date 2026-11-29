@@ -13,7 +13,9 @@ export function deleteFallbackFilesByWorkspace(workspaceId?: string | null): boo
   if (!workspaceId || typeof workspaceId !== 'string') {
     return false;
   }
-  return inMemoryFiles.delete(workspaceId);
+  const cleanId = workspaceId.trim();
+  if (!cleanId) return false;
+  return inMemoryFiles.delete(cleanId);
 }
 
 export function buildFileTree(files: Array<{ id: string; name: string; path: string; type: 'file' | 'directory'; parentId?: string | null }>): FileTreeItem[] {
@@ -31,16 +33,32 @@ export function buildFileTree(files: Array<{ id: string; name: string; path: str
     });
   }
 
-  // Nest children
+  // Nest children avoiding self-references and cyclical dependencies
   for (const f of files) {
     const current = itemMap.get(f.id)!;
-    if (f.parentId && itemMap.has(f.parentId)) {
-      const parent = itemMap.get(f.parentId)!;
-      if (!parent.children) parent.children = [];
-      parent.children.push(current);
-    } else {
-      rootItems.push(current);
+    if (f.parentId && f.parentId !== f.id && itemMap.has(f.parentId)) {
+      // Check for cycles before attaching to parent
+      let isCycle = false;
+      let ancestorId: string | null = f.parentId;
+      const visited = new Set<string>([f.id]);
+      while (ancestorId && itemMap.has(ancestorId)) {
+        if (visited.has(ancestorId)) {
+          isCycle = true;
+          break;
+        }
+        visited.add(ancestorId);
+        const parentNode = files.find((item) => item.id === ancestorId);
+        ancestorId = parentNode?.parentId || null;
+      }
+
+      if (!isCycle) {
+        const parent = itemMap.get(f.parentId)!;
+        if (!parent.children) parent.children = [];
+        parent.children.push(current);
+        continue;
+      }
     }
+    rootItems.push(current);
   }
 
   return rootItems;
@@ -209,6 +227,9 @@ export async function updateFileContent(req: Request, res: Response, next: NextF
       for (const list of inMemoryFiles.values()) {
         const found = list.find((f) => f.id === fileId);
         if (found) {
+          if (found.type === 'directory') {
+            throw new BadRequestError('Cannot update content of a directory node');
+          }
           found.content = content;
           found.size = size;
           found.updatedAt = new Date().toISOString();
@@ -218,27 +239,29 @@ export async function updateFileContent(req: Request, res: Response, next: NextF
       throw new NotFoundError(`File with ID ${fileId} not found`);
     }
 
-    const updated = await FileModel.findByIdAndUpdate(
-      fileId,
-      { content, size },
-      { new: true, runValidators: true }
-    );
-
-    if (!updated) {
+    const target = await FileModel.findById(fileId);
+    if (!target) {
       throw new NotFoundError(`File with ID ${fileId} not found`);
     }
+    if (target.type === 'directory') {
+      throw new BadRequestError('Cannot update content of a directory node');
+    }
+
+    target.content = content;
+    target.size = size;
+    await target.save();
 
     const fileNode: FileNode = {
-      id: updated._id.toString(),
-      workspaceId: updated.workspaceId.toString(),
-      name: updated.name,
-      path: updated.path,
-      type: updated.type,
-      parentId: updated.parentId ? updated.parentId.toString() : null,
-      size: updated.size,
-      content: updated.content,
-      createdAt: updated.createdAt.toISOString(),
-      updatedAt: updated.updatedAt.toISOString(),
+      id: target._id.toString(),
+      workspaceId: target.workspaceId.toString(),
+      name: target.name,
+      path: target.path,
+      type: target.type,
+      parentId: target.parentId ? target.parentId.toString() : null,
+      size: target.size,
+      content: target.content,
+      createdAt: target.createdAt.toISOString(),
+      updatedAt: target.updatedAt.toISOString(),
     };
 
     return sendSuccess(res, fileNode, 'File updated successfully');
