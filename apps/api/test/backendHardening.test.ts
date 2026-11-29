@@ -1,7 +1,18 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { errorHandler } from '../src/middleware/errorHandler.js';
-import { buildFileTree, inMemoryFiles, deleteFallbackFilesByWorkspace } from '../src/controllers/file.controller.js';
+import {
+  buildFileTree,
+  inMemoryFiles,
+  deleteFallbackFilesByWorkspace,
+  updateFileContent,
+} from '../src/controllers/file.controller.js';
+import {
+  createWorkspace,
+  deleteWorkspace,
+  inMemoryWorkspaces,
+} from '../src/controllers/workspace.controller.js';
+import { NotFoundError } from '../src/utils/errors.js';
 
 function createMockExpress() {
   const req: any = { method: 'GET', path: '/test' };
@@ -140,5 +151,134 @@ describe('Backend Hardening, Error Resilience & Data Integrity (Week 1–4 Verif
     deleteFallbackFilesByWorkspace(testWsId);
 
     assert.equal(inMemoryFiles.has(testWsId), false);
+  });
+
+  it('should format MongoServerSelectionError as 503 DATABASE_UNAVAILABLE without leaking connection string', () => {
+    const { req, res, next } = createMockExpress();
+    const dbErr: any = new Error('failed to connect to server [127.0.0.1:27017] on first connect [Error: connect ECONNREFUSED mongodb://admin:secret123@localhost:27017/cloud_ide]');
+    dbErr.name = 'MongoServerSelectionError';
+
+    errorHandler(dbErr, req, res, next);
+
+    assert.equal(res.statusCode, 503);
+    assert.equal(res.body.success, false);
+    assert.equal(res.body.error.code, 'DATABASE_UNAVAILABLE');
+    assert.equal(res.body.error.message, 'Database service is currently unavailable. Please retry later.');
+    // Ensure raw URI and secret are not in output
+    assert.equal(JSON.stringify(res.body).includes('secret123'), false);
+    assert.equal(JSON.stringify(res.body).includes('admin:'), false);
+  });
+
+  it('should sanitize connection strings and passwords in unexpected errors in non-production mode', () => {
+    const { req, res, next } = createMockExpress();
+    const leakedErr: any = new Error('Connection to mongodb://dbuser:supersecretpass@cluster.mongodb.net/prod failed with secret=myTopSecretKey');
+    leakedErr.statusCode = 400; // Client-visible status
+
+    errorHandler(leakedErr, req, res, next);
+
+    assert.equal(res.statusCode, 400);
+    assert.equal(res.body.success, false);
+    assert.ok(res.body.error.message.includes('mongodb://[redacted]'));
+    assert.ok(res.body.error.message.includes('secret=[redacted]'));
+    assert.equal(res.body.error.message.includes('supersecretpass'), false);
+    assert.equal(res.body.error.message.includes('myTopSecretKey'), false);
+  });
+
+  it('should format NotFoundError for missing workspace or file as 404 NOT_FOUND', () => {
+    const { req, res, next } = createMockExpress();
+    const notFoundErr = new NotFoundError('Workspace with ID ws_missing_123 not found');
+
+    errorHandler(notFoundErr, req, res, next);
+
+    assert.equal(res.statusCode, 404);
+    assert.equal(res.body.success, false);
+    assert.equal(res.body.error.code, 'NOT_FOUND');
+    assert.ok(res.body.error.message.includes('ws_missing_123'));
+  });
+
+  it('should seed default template files in fallback store when creating workspace and cascade delete them', async () => {
+    const req: any = {
+      body: {
+        name: 'Auto Seeded WS',
+        runtime: 'python',
+        description: 'Testing fallback template file seeding',
+      },
+    };
+    const res: any = {
+      statusCode: 200,
+      body: null,
+      status(c: number) { this.statusCode = c; return this; },
+      json(d: any) { this.body = d; return this; },
+    };
+    let nextErr: any = null;
+    const next = (err?: any) => { nextErr = err; };
+
+    await createWorkspace(req, res, next);
+
+    assert.equal(nextErr, null);
+    assert.equal(res.statusCode, 201);
+    assert.equal(res.body.success, true);
+
+    const wsId = res.body.data.id;
+    assert.ok(inMemoryWorkspaces.has(wsId));
+    // Verify template files were seeded in fallback store
+    assert.ok(inMemoryFiles.has(wsId));
+    const files = inMemoryFiles.get(wsId) || [];
+    assert.ok(files.length >= 2);
+    assert.ok(files.some((f) => f.name === 'main.py'));
+    assert.ok(files.some((f) => f.name === 'README.md'));
+
+    // Now delete workspace and verify cascade cleanup
+    const delReq: any = { params: { id: wsId } };
+    const delRes: any = {
+      statusCode: 200,
+      body: null,
+      status(c: number) { this.statusCode = c; return this; },
+      json(d: any) { this.body = d; return this; },
+    };
+    await deleteWorkspace(delReq, delRes, next);
+
+    assert.equal(delRes.statusCode, 200);
+    assert.equal(inMemoryWorkspaces.has(wsId), false);
+    assert.equal(inMemoryFiles.has(wsId), false);
+  });
+
+  it('should reject updating content of a directory node in fallback store with 400 BAD_REQUEST', async () => {
+    const testWsId = 'ws_dir_reject_test';
+    const dirId = 'dir_test_node';
+    inMemoryFiles.set(testWsId, [
+      {
+        id: dirId,
+        workspaceId: testWsId,
+        name: 'src',
+        path: '/src',
+        type: 'directory',
+        size: 0,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+    ]);
+
+    const req: any = {
+      params: { fileId: dirId },
+      body: { content: 'illegal text content inside a directory' },
+    };
+    const res: any = {
+      statusCode: 200,
+      body: null,
+      status(c: number) { this.statusCode = c; return this; },
+      json(d: any) { this.body = d; return this; },
+    };
+    let nextErr: any = null;
+    const next = (err?: any) => { nextErr = err; };
+
+    await updateFileContent(req, res, next);
+
+    assert.ok(nextErr);
+    assert.equal(nextErr.statusCode, 400);
+    assert.ok(nextErr.message.includes('Cannot update content of a directory node'));
+
+    // Cleanup
+    deleteFallbackFilesByWorkspace(testWsId);
   });
 });
