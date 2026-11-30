@@ -23,6 +23,7 @@ import {
   failExecutionFlow,
   resolveExecutionFlow,
 } from '../src/utils/executionFlow.js';
+import { executeExecutionRequest } from '../src/utils/executionApi.js';
 
 test('workspace buffers and tabs remain isolated for identical paths', () => {
   let states = new Map([
@@ -176,6 +177,138 @@ test('execution errors can be retried and stale responses are ignored', () => {
   });
   assert.equal(completed.status, 'completed');
   assert.equal(completed.result.output, '');
+});
+
+test('execution flow keeps results attached to the file that was run', () => {
+  const source = { workspaceId: 'ws-old', filePath: '/src/old.js' };
+  const pending = beginExecutionFlow(createExecutionFlowState(), source);
+  const completed = resolveExecutionFlow(pending, pending.requestId, {
+    status: 'completed', output: 'old result', exitCode: 0, durationMs: 1,
+  });
+
+  assert.deepEqual(completed.source, source);
+  assert.equal(completed.result.output, 'old result');
+});
+
+test('starting another execution clears the old result and captures its own source', () => {
+  const firstSource = { workspaceId: 'ws-1', filePath: '/src/one.js' };
+  const firstRequest = beginExecutionFlow(createExecutionFlowState(), firstSource);
+  const completed = resolveExecutionFlow(firstRequest, firstRequest.requestId, {
+    status: 'completed', output: 'old output', exitCode: 0, durationMs: 1,
+  });
+  const secondSource = { workspaceId: 'ws-2', filePath: '/src/two.js' };
+  const secondRequest = beginExecutionFlow(completed, secondSource);
+
+  assert.equal(secondRequest.result, undefined);
+  assert.equal(secondRequest.requestError, undefined);
+  assert.deepEqual(secondRequest.source, secondSource);
+});
+
+test('execution API uses the implemented route and request fields', async () => {
+  let requestUrl;
+  let requestOptions;
+  const result = await executeExecutionRequest({
+    workspaceId: 'workspace one',
+    filePath: '/src/index.js',
+    content: 'console.log(42)',
+    runtime: 'node',
+  }, async (url, options) => {
+    requestUrl = url;
+    requestOptions = options;
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        success: true,
+        data: {
+          jobId: 'job-1',
+          workspaceId: 'workspace one',
+          status: 'completed',
+          output: '42',
+          exitCode: 0,
+          durationMs: 4,
+        },
+        timestamp: '2026-11-30T00:00:00.000Z',
+      }),
+    };
+  });
+
+  assert.equal(requestUrl, '/api/v1/workspaces/workspace%20one/execute');
+  assert.equal(requestOptions.method, 'POST');
+  assert.deepEqual(JSON.parse(requestOptions.body), { code: 'console.log(42)', runtime: 'node' });
+  assert.deepEqual(result, {
+    jobId: 'job-1',
+    status: 'completed',
+    output: '42',
+    error: undefined,
+    exitCode: 0,
+    durationMs: 4,
+  });
+});
+
+test('execution API surfaces backend unavailable errors without fabricating a result', async () => {
+  await assert.rejects(
+    executeExecutionRequest({
+      workspaceId: 'ws-1',
+      filePath: '/src/index.js',
+      content: 'console.log(42)',
+      runtime: 'node',
+    }, async () => ({
+      ok: false,
+      status: 503,
+      json: async () => ({
+        success: false,
+        error: {
+          code: 'RUNTIME_UNAVAILABLE',
+          message: 'Isolated code execution is unavailable',
+        },
+        timestamp: '2026-11-30T00:00:00.000Z',
+      }),
+    })),
+    { message: 'Isolated code execution is unavailable' },
+  );
+});
+
+test('execution API rejects malformed success payloads', async () => {
+  await assert.rejects(
+    executeExecutionRequest({
+      workspaceId: 'ws-1',
+      filePath: '/src/index.js',
+      content: 'console.log(42)',
+      runtime: 'node',
+    }, async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ success: true, data: { output: '42' } }),
+    })),
+    { message: 'The execution API returned an invalid result.' },
+  );
+});
+
+test('execution API rejects results for a different workspace', async () => {
+  await assert.rejects(
+    executeExecutionRequest({
+      workspaceId: 'ws-1',
+      filePath: '/src/index.js',
+      content: 'console.log(42)',
+      runtime: 'node',
+    }, async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        success: true,
+        data: {
+          jobId: 'job-1',
+          workspaceId: 'ws-2',
+          status: 'completed',
+          output: '42',
+          exitCode: 0,
+          durationMs: 4,
+        },
+      }),
+    })),
+    { message: 'The execution API returned an invalid result.' },
+  );
 });
 
 test('execution success and failure results retain the supplied status and output fields', () => {

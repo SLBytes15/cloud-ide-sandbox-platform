@@ -77,8 +77,8 @@ export const ExecutionPanel: React.FC<ExecutionPanelProps> = ({
       ) : displayStatus === 'idle' ? (
         <div className="execution-panel-message">
           {onRun
-            ? 'The execution adapter is ready. Run the active file when you are ready.'
-            : 'Run is disabled while the team agrees on the execution API contract and isolated runtime. No code has been sent to the backend.'}
+            ? 'Run submits the active file to the execution API. Runtime availability is reported by the backend.'
+            : 'Execution is unavailable because no execution API adapter is configured.'}
         </div>
       ) : displayResult && outputSections ? (
         <div className="execution-panel-content">
