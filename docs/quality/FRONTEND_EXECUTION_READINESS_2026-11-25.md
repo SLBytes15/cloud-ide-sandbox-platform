@@ -1,5 +1,7 @@
 # Frontend Execution Readiness — 2026-11-25
 
+> **Status correction (2026-11-30):** The execution-path finding below is a historical snapshot and is not current. The current API runner fails closed with `503 RUNTIME_UNAVAILABLE`; no production host-process fallback is present in the inspected execution/API source. No verified container adapter or Docker isolation is claimed. See [the current execution safety review](EXECUTION_SAFETY_REVIEW_2026-11-30.md).
+
 ## Scope
 
 - Owner: Swathi, Frontend / IDE Experience
@@ -12,7 +14,7 @@
 
 - `docs/API_CONTRACTS.md` documents health, workspace, and file endpoints, but no execution request or response contract.
 - `packages/shared/src/types/execution.ts` defines `ExecutionRequest` with `workspaceId`, optional `entryFile`, and optional `command`; `ExecutionStatus` is `pending`, `running`, `completed`, `failed`, or `timeout`.
-- Current API source has `POST /api/v1/workspaces/:id/execute` and reads `code`, `runtime`, and optional `timeoutMs` from the request body. The execution service currently starts a host process with `child_process.spawn`; Docker isolation is not part of this path.
+- At the time of this review, API source had `POST /api/v1/workspaces/:id/execute` and read `code`, `runtime`, and optional `timeoutMs` from the request body. The then-current execution path was reported to start a host process with `child_process.spawn`; that finding has since been superseded and is not a description of the current source.
 - The current endpoint and shared request type therefore do not agree, and the implementation does not establish an isolated runtime. The frontend does not submit code to this endpoint while the API contract and runtime boundary are unresolved.
 - No stop/cancel operation is exposed by the current API contract. The UI does not offer a stop control or claim a cancelled state.
 
