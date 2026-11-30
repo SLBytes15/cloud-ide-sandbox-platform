@@ -13,6 +13,7 @@ import { ExecutionPanel } from './ExecutionPanel.js';
 import { Code2, Play, Save, Terminal as TerminalIcon, Cpu } from 'lucide-react';
 import { getLanguageFromPath } from '../utils/language.js';
 import { executeWasmFallback } from '../utils/wasmeval.js';
+import { executeExecutionRequest } from '../utils/executionApi.js';
 import type { ExecutionResult } from '../utils/executionState.js';
 import type { ExecutionFlowState, ExecutionRunContext } from '../utils/executionFlow.js';
 import {
@@ -34,11 +35,11 @@ type WorkspaceFileLoadState =
   | { status: 'error'; message: string };
 
 export interface CloudIdeProps {
-  /** Internal UI adapter; this is not an HTTP request shape or a live API integration. */
+  /** Optional execution override for embedding and tests. */
   execute?: (context: ExecutionRunContext) => Promise<ExecutionResult>;
 }
 
-export const CloudIde: React.FC<CloudIdeProps> = ({ execute }) => {
+export const CloudIde: React.FC<CloudIdeProps> = ({ execute = executeExecutionRequest }) => {
   const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>(mockWorkspaceSummaries);
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>(mockWorkspaceSummaries[0]?.id || '');
   const [workspaceEditors, setWorkspaceEditors] = useState(() => new Map([
@@ -164,28 +165,32 @@ export const CloudIde: React.FC<CloudIdeProps> = ({ execute }) => {
   };
 
   const handleRunActiveFile = async () => {
-    if (!execute || !activeTabPath) return;
-    const started = beginExecutionFlow(executionFlowRef.current);
-    if (started === executionFlowRef.current) return;
-
-    executionFlowRef.current = started;
-    setExecutionFlow(started);
-    setShowExecutionPanel(true);
-    const requestId = started.requestId;
+    if (!activeTabPath) return;
     const context: ExecutionRunContext = {
       workspaceId: activeWorkspaceId,
       filePath: activeTabPath,
       content: activeContent,
       runtime: activeWorkspace?.runtime || 'node',
     };
+    const started = beginExecutionFlow(executionFlowRef.current, {
+      workspaceId: context.workspaceId,
+      filePath: context.filePath,
+    });
+    if (started === executionFlowRef.current) return;
+
+    executionFlowRef.current = started;
+    setExecutionFlow(started);
+    setShowExecutionPanel(true);
+    const requestId = started.requestId;
 
     try {
       const result = await execute(context);
       const next = resolveExecutionFlow(executionFlowRef.current, requestId, result);
       executionFlowRef.current = next;
       setExecutionFlow(next);
-    } catch {
-      const next = failExecutionFlow(executionFlowRef.current, requestId);
+    } catch (error) {
+      const requestError = error instanceof Error ? error.message : undefined;
+      const next = failExecutionFlow(executionFlowRef.current, requestId, requestError);
       executionFlowRef.current = next;
       setExecutionFlow(next);
     }
@@ -315,9 +320,9 @@ export const CloudIde: React.FC<CloudIdeProps> = ({ execute }) => {
           <button
             className="toolbar-btn success-btn"
             onClick={handleRunActiveFile}
-            title={execute ? 'Run the active file' : 'Disabled until the execution API contract and runtime adapter are approved'}
-            disabled={!execute || !activeTabPath || executionFlow.status === 'pending' || executionFlow.status === 'running'}
-            aria-label={execute ? 'Run active file' : 'Run active file (execution adapter unavailable)'}
+            title="Run the active file through the execution API"
+            disabled={!activeTabPath || executionFlow.status === 'pending' || executionFlow.status === 'running'}
+            aria-label="Run active file"
           >
             <Play size={14} />
             <span>Run</span>
@@ -364,9 +369,9 @@ export const CloudIde: React.FC<CloudIdeProps> = ({ execute }) => {
               status={executionFlow.status}
               result={executionFlow.result}
               requestError={executionFlow.requestError}
-              workspaceId={activeWorkspaceId}
-              filePath={activeTabPath || 'No file selected'}
-              onRun={execute ? handleRunActiveFile : undefined}
+              workspaceId={executionFlow.source?.workspaceId || activeWorkspaceId}
+              filePath={executionFlow.source?.filePath || activeTabPath || 'No file selected'}
+              onRun={handleRunActiveFile}
               onClose={() => setShowExecutionPanel(false)}
             />
           )}
