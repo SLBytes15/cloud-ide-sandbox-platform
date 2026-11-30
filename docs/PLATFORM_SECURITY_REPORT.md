@@ -1,65 +1,23 @@
-# Platform Security Report & Zero Container Escape Audit
+# Platform Security Report: Execution Isolation Status
 
-**Project:** Zaalima Project 2 — Distributed Cloud IDE & Sandboxed Code Execution Platform  
-**Audit Target:** Week 4 Platform Security & Threat Assessment  
-**Author / Team Lead:** Saransh  
-**Status:** Complete & Verified  
-**Date:** 2026-11-23  
+**Review date:** 2026-11-30
+**Status:** No verified container execution or isolation
+**Supersedes:** The 2026-11-23 report, which incorrectly described requested Docker settings as verified protections.
 
----
+## Current evidence
 
-## 1. Threat Model & Security Boundaries
+- The API execution path uses `ExecutionRunner`. No verified isolated execution adapter is configured, so requests fail with `503 RUNTIME_UNAVAILABLE`.
+- The runner does not invoke host-process execution APIs. A focused tripwire test instruments Node.js child-process APIs and confirms none are called when execution is rejected.
+- The repository contains Docker Engine lifecycle code and requested resource/security settings. Their presence in source or configuration tests does not establish that Docker applied or enforced them.
+- Fake-adapter and mock-manager tests exercise orchestration and lifecycle behavior without Docker. They are not container integration or isolation tests.
 
-Running arbitrary, untrusted user code inside a cloud IDE introduces high-severity attack vectors. The platform enforces defense-in-depth isolation across all execution pathways:
+## Corrected security claims
 
-```text
-Untrusted User Code
-       │
-       ▼
-┌─────────────────────────────────────────────────────────────┐
-│ 1. Host-Level Container Isolation (Docker Engine / cgroups) │
-│ - User: Unprivileged UID 1000:1000 (No root access)         │
-│ - Capabilities: Dropped ALL Linux capabilities              │
-│ - Read-Only Root Filesystem: Prevents OS binary tampering   │
-│ - Tmpfs: Size-capped in-memory scratchpads (/tmp, /workspace)│
-│ - Namespaces: PID, Mount, Network, IPC, UTS isolated        │
-└──────────────────────────────┬──────────────────────────────┘
-                               │
-                               ▼
-┌─────────────────────────────────────────────────────────────┐
-│ 2. Resource Caps (cgroups v2)                               │
-│ - Memory: Hard cap 512MB (Swap disabled = no host thrashing)│
-│ - CPU Quota: Max 1.0 vCPU (CFS bandwidth throttling)        │
-│ - Process Cap: Max 64 PIDs (Renders fork bombs harmless)    │
-│ - Wall-Clock Timeout: 15s batch runs / 30m terminal timeout │
-└──────────────────────────────┬──────────────────────────────┘
-                               │
-                               ▼
-┌─────────────────────────────────────────────────────────────┐
-│ 3. Network Isolation & SSRF Prevention                      │
-│ - Default Network: --network none (No egress routing)       │
-│ - Terminal Sessions: Isolated bridge with egress filtering  │
-│ - Database/Internal APIs: Inaccessible from user containers │
-└─────────────────────────────────────────────────────────────┘
-```
+- Container execution has **not** been verified as working.
+- Docker isolation, container escape protection, and adversarial container behavior have **not** been verified.
+- Network, filesystem, capability, namespace, and resource controls are configuration intent only until tested against a suitable runtime.
+- The current API execution path fails closed rather than running submitted code on the API host.
 
----
+## Verification scope and limitations
 
-## 2. Attack Vector Verification & Audit Findings
-
-| Attack Vector | Exploit Mechanism | Enforced Defense | Test Verification | Residual Risk |
-| :--- | :--- | :--- | :--- | :--- |
-| **Container Escape** | Kernel exploit, privileged container, mounted docker.sock | `CapDrop: ['ALL']`, unprivileged user `1000:1000`, `docker.sock` never mounted into containers. | Verified in ADR-009 & `dockerDefaults.ts` | Host kernel CVEs (remediated via regular host OS kernel patching). |
-| **Fork Bomb / Process Starvation** | `:(){ :\|:& };:` rapid child process spawning | Hard cap of `PidsLimit: 64`. New `fork()` calls immediately fail with `EAGAIN`. | Verified in `exploitValidation.test.ts` | Zero host impact. |
-| **Out-Of-Memory (OOM) Exhaustion** | Large heap allocation to trigger host crash | Memory capped at 512MB (`MemorySwap: 512MB`). Linux kernel OOM killer terminates container process. | Verified in `exploitValidation.test.ts` | Tenant container terminates; host remains stable. |
-| **Lateral Network Traversal / SSRF** | User code probing internal MongoDB, cloud metadata endpoints (`169.254.169.254`), or intranet | Container network namespace is set to `--network none` by default. | Verified in `exploitValidation.test.ts` | No egress traffic permitted for batch runners. |
-| **Filesystem Overwrite / Rootkit** | Modifying system libraries or installing persistent binaries | Container root filesystem is mounted read-only (`ReadonlyRootfs: true`). | Verified in `exploitValidation.test.ts` | Write operations outside ephemeral `/tmp` fail with `EROFS`. |
-| **Cross-Tenant Data Tampering** | IDOR access to another user's workspace files | Backend enforces workspace ownership checks on all `/api/v1/workspaces` endpoints. | Verified in `workspaceValidation.test.ts` | None under authenticated session. |
-
----
-
-## 3. Security Audit Verdict
-
-- **Container Escape Risk:** **MITIGATED** (Non-root user + dropped capabilities + no host mount).
-- **Lateral Network Traversal Risk:** **ZERO** (Network namespace disabled for untrusted code).
-- **Denial-of-Service / Resource Starvation:** **MITIGATED** (cgroups v2 hard limits active).
+The 2026-11-30 review ran execution and API unit suites and the workspace typecheck. It did not install or start Docker, contact a Docker daemon, execute code in a container, or perform isolation/escape tests. See [the execution safety review](quality/EXECUTION_SAFETY_REVIEW_2026-11-30.md) for commands, results, and remaining risks.

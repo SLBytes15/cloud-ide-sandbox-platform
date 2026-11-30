@@ -27,6 +27,8 @@ Operating a browser-based Cloud IDE that allows arbitrary code execution present
 
 ## 3. Sandboxed Execution Isolation (Future Execution Service)
 
+> **Current status (2026-11-30):** This section describes intended controls, not verified enforcement. The API has no configured verified execution adapter and fails closed with `503 RUNTIME_UNAVAILABLE`. Docker execution, isolation, and escape resistance have not been tested or established. See [the current platform security report](PLATFORM_SECURITY_REPORT.md).
+
 Execution of user code will be governed by a **multi-layered defense-in-depth model**:
 
 ### 3.1 Kernel Isolation & Namespaces
