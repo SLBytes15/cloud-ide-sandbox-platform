@@ -98,6 +98,33 @@ test('fake-adapter failure records status and cleans up', async () => {
   assert.doesNotMatch(job.error, /C:\\host|private|adapter details/);
 });
 
+test('synchronous adapter failure clears the timeout and cleans up', async () => {
+  let signal: AbortSignal | undefined;
+  let cleanupCount = 0;
+  const adapter: RuntimeAdapter = {
+    async isAvailable() {
+      return true;
+    },
+    run(_job, runSignal) {
+      signal = runSignal;
+      throw new Error('adapter failed synchronously');
+    },
+    async cleanup() {
+      cleanupCount++;
+    }
+  };
+  const manager = new ExecutionJobManager(() => 'job-sync-failure');
+  const runtime = new ExecutionRuntime(adapter, manager, { timeoutMs: 10 });
+
+  const job = await runtime.execute({ workspaceId: 'ws-1', command: 'fail' });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  assert.equal(job.status, 'failed');
+  assert.equal(job.error, 'Execution failed');
+  assert.equal(signal?.aborted, false);
+  assert.equal(cleanupCount, 1);
+});
+
 test('fake-adapter cleanup failure is recorded without throwing to the caller', async () => {
   class CleanupFailureAdapter implements RuntimeAdapter {
     async isAvailable(): Promise<boolean> {

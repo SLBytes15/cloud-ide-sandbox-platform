@@ -252,7 +252,7 @@ export class ExecutionRuntime {
     });
 
     return Promise.race([
-      adapter.run(job, controller.signal),
+      Promise.resolve().then(() => adapter.run(job, controller.signal)),
       timeout
     ]).finally(() => {
       if (timer) clearTimeout(timer);
