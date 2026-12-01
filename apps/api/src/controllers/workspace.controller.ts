@@ -43,6 +43,28 @@ function getDefaultTemplateFiles(workspaceId: string, runtime: WorkspaceRuntime)
           size: 108,
         },
       ];
+    case 'go':
+      return [
+        {
+          workspaceId,
+          name: 'main.go',
+          path: '/main.go',
+          type: 'file' as const,
+          content: 'package main\n\nimport "fmt"\n\nfunc main() {\n\tfmt.Println("Hello from Go Cloud IDE!")\n}\n',
+          size: 82,
+        },
+      ];
+    case 'rust':
+      return [
+        {
+          workspaceId,
+          name: 'main.rs',
+          path: '/main.rs',
+          type: 'file' as const,
+          content: 'fn main() {\n    println!("Hello from Rust Cloud IDE!");\n}\n',
+          size: 59,
+        },
+      ];
     case 'node':
     default:
       return [
@@ -120,7 +142,7 @@ export async function createWorkspace(req: Request, res: Response, next: NextFun
       inMemoryFiles.set(
         generatedId,
         defaultFiles.map((df, idx) => ({
-          id: `file_${Date.now()}_${idx}`,
+          id: `file_${generatedId}_${idx}`,
           workspaceId: generatedId,
           name: df.name,
           path: df.path,
