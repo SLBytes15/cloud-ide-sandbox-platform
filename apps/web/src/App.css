@@ -607,6 +607,9 @@
 .terminal-dock {
   height: 220px;
   min-height: 120px;
+  max-height: 60%;
+  resize: vertical;
+  overflow: hidden;
   background-color: #0d1117;
   border-top: 1px solid #21262d;
   display: flex;
@@ -616,6 +619,8 @@
 .terminal-dock-minimized {
   height: 32px;
   min-height: 32px;
+  max-height: 32px;
+  resize: none;
 }
 
 .terminal-dock-header {
@@ -835,13 +840,14 @@
   }
 
   .toolbar-left {
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
   }
 
   .workspace-selector-wrapper {
     display: flex;
     align-items: center;
-    flex: 1 1 100%;
+    flex: 1 1 auto;
+    width: auto;
     min-width: 0;
   }
 
@@ -852,9 +858,9 @@
 
   .toolbar-right {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    width: min(calc(100vw - 1rem), 360px);
-    flex: 0 0 min(calc(100vw - 1rem), 360px);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    width: min(calc(100vw - 1rem), 480px);
+    flex: 0 0 min(calc(100vw - 1rem), 480px);
     overflow: visible;
   }
 
@@ -867,24 +873,33 @@
 
   .ide-body {
     flex-direction: column;
+    overflow-x: hidden;
+    overflow-y: auto;
   }
 
   .ide-sidebar {
     width: 100%;
     min-width: 0;
-    height: 150px;
-    flex: 0 0 150px;
+    height: 100px;
+    flex: 0 0 100px;
     border-right: 0;
     border-bottom: 1px solid #21262d;
   }
 
   .ide-editor-area {
-    min-height: 0;
+    flex: 0 0 auto;
+    min-height: 470px;
   }
 
   .terminal-dock {
-    height: 160px;
-    min-height: 120px;
+    height: 110px;
+    min-height: 80px;
+  }
+
+  .terminal-dock.terminal-dock-minimized {
+    height: 32px;
+    min-height: 32px;
+    max-height: 32px;
   }
 
   .execution-panel {
@@ -915,5 +930,11 @@
 
   .grid-cards {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 380px) {
+  .toolbar-right {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
