@@ -3,16 +3,20 @@ import assert from 'node:assert/strict';
 import {
   validateExecutionInput,
   executeCode,
+  createExecuteHandler,
   ALLOWED_RUNTIMES,
   MIN_TIMEOUT_MS,
   MAX_TIMEOUT_MS,
   DEFAULT_TIMEOUT_MS,
+  MAX_WORKSPACE_ID_LENGTH,
   activeWorkspaceExecutions,
   isWorkspaceExecuting,
 } from '../src/controllers/execution.controller.js';
 import {
   inMemoryFiles,
   deleteFallbackFilesByWorkspace,
+  createFile,
+  updateFileContent,
   deleteFile,
   buildFileTree,
 } from '../src/controllers/file.controller.js';
@@ -200,6 +204,113 @@ describe('Execution Job API Foundation & Input Validation (Task 1.D)', () => {
     // Verify lock is cleared after execution throws RuntimeUnavailableError
     assert.equal(isWorkspaceExecuting(wsId), false);
     assert.equal(activeWorkspaceExecutions.has(wsId), false);
+  });
+
+  it('should reject coerced non-number timeoutMs values and unsafe workspaceIds', () => {
+    for (const invalidTimeout of [[5000], true, false, null, '   ', {}]) {
+      assert.throws(
+        () => validateExecutionInput('ws_test_01', { code: 'console.log(1)', timeoutMs: invalidTimeout }),
+        (err: any) => err instanceof BadRequestError && err.message.includes('timeoutMs')
+      );
+    }
+
+    assert.throws(
+      () => validateExecutionInput('w'.repeat(MAX_WORKSPACE_ID_LENGTH + 1), { code: 'console.log(1)' }),
+      (err: any) => err instanceof BadRequestError && err.message.includes('workspaceId')
+    );
+
+    assert.throws(
+      () => validateExecutionInput('ws_\0_evil', { code: 'console.log(1)' }),
+      (err: any) => err instanceof BadRequestError && err.message.includes('NUL character')
+    );
+  });
+
+  it('should format completed, failed, and timeout results cleanly using injected fake runner (mocked runtime)', async () => {
+    const wsId = 'ws_contract_mock';
+
+    // 1. Completed result matching frontend executionApi.js expectation
+    const completedHandler = createExecuteHandler({
+      async execute(opts) {
+        return {
+          jobId: 'job_mock_ok',
+          workspaceId: opts.workspaceId,
+          status: 'completed',
+          output: 'hello from fake runner\n',
+          exitCode: 0,
+          durationMs: 42,
+        };
+      },
+    });
+    const okCtx = createMockExpress({ code: 'console.log("hi")', runtime: 'node' }, { id: wsId });
+    await completedHandler(okCtx.req, okCtx.res, okCtx.next);
+    assert.equal(okCtx.getNextErr(), null);
+    assert.equal(okCtx.res.statusCode, 200);
+    assert.equal(okCtx.res.body.success, true);
+    assert.equal(okCtx.res.body.data.jobId, 'job_mock_ok');
+    assert.equal(okCtx.res.body.data.workspaceId, wsId);
+    assert.equal(okCtx.res.body.data.status, 'completed');
+    assert.equal(okCtx.res.body.data.output, 'hello from fake runner\n');
+    assert.equal(okCtx.res.body.data.exitCode, 0);
+    assert.equal(okCtx.res.body.data.durationMs, 42);
+    assert.equal(isWorkspaceExecuting(wsId), false);
+
+    // 2. Non-zero exit / failed execution result
+    const failedHandler = createExecuteHandler({
+      async execute(opts) {
+        return {
+          jobId: 'job_mock_fail',
+          workspaceId: opts.workspaceId,
+          status: 'failed',
+          output: '',
+          error: 'ReferenceError: x is not defined',
+          exitCode: 1,
+          durationMs: 15,
+        };
+      },
+    });
+    const failCtx = createMockExpress({ code: 'console.log(x)', runtime: 'node' }, { id: wsId });
+    await failedHandler(failCtx.req, failCtx.res, failCtx.next);
+    assert.equal(failCtx.res.statusCode, 200);
+    assert.equal(failCtx.res.body.data.status, 'failed');
+    assert.equal(failCtx.res.body.data.exitCode, 1);
+    assert.equal(failCtx.res.body.data.error, 'ReferenceError: x is not defined');
+    assert.equal(isWorkspaceExecuting(wsId), false);
+
+    // 3. Timeout execution result
+    const timeoutHandler = createExecuteHandler({
+      async execute(opts) {
+        return {
+          jobId: 'job_mock_timeout',
+          workspaceId: opts.workspaceId,
+          status: 'timeout',
+          output: '',
+          error: 'Execution timed out after 100ms',
+          exitCode: null,
+          durationMs: 100,
+        };
+      },
+    });
+    const timeoutCtx = createMockExpress({ code: 'while(true){}', runtime: 'node', timeoutMs: 100 }, { id: wsId });
+    await timeoutHandler(timeoutCtx.req, timeoutCtx.res, timeoutCtx.next);
+    assert.equal(timeoutCtx.res.statusCode, 200);
+    assert.equal(timeoutCtx.res.body.data.status, 'timeout');
+    assert.equal(timeoutCtx.res.body.data.exitCode, null);
+    assert.equal(isWorkspaceExecuting(wsId), false);
+  });
+
+  it('should reject non-object payloads and blank file names in createFile and updateFileContent', async () => {
+    const nullBodyCtx = createMockExpress(null, { id: 'ws_file_guard' });
+    await createFile(nullBodyCtx.req, nullBodyCtx.res, nullBodyCtx.next);
+    assert.ok(nullBodyCtx.getNextErr() instanceof BadRequestError);
+    assert.equal(nullBodyCtx.getNextErr().statusCode, 400);
+
+    const blankNameCtx = createMockExpress({ name: '   ', path: '/blank.ts' }, { id: 'ws_file_guard' });
+    await createFile(blankNameCtx.req, blankNameCtx.res, blankNameCtx.next);
+    assert.ok(blankNameCtx.getNextErr() instanceof BadRequestError);
+
+    const arrayUpdateCtx = createMockExpress(['invalid'] as any, { fileId: 'file_123' });
+    await updateFileContent(arrayUpdateCtx.req, arrayUpdateCtx.res, arrayUpdateCtx.next);
+    assert.ok(arrayUpdateCtx.getNextErr() instanceof BadRequestError);
   });
 });
 

@@ -11,6 +11,7 @@ export const MIN_TIMEOUT_MS = 100;
 export const MAX_TIMEOUT_MS = 30000;
 export const DEFAULT_TIMEOUT_MS = 5000;
 export const MAX_CODE_LENGTH = 500000;
+export const MAX_WORKSPACE_ID_LENGTH = 128;
 
 // Concurrency tracking: workspaces currently executing code
 export const activeWorkspaceExecutions = new Set<string>();
@@ -42,6 +43,13 @@ export function validateExecutionInput(
     (typeof bodyWsId === 'string' && bodyWsId.trim()) ||
     'ws_default';
 
+  if (extractedWsId.length > MAX_WORKSPACE_ID_LENGTH) {
+    throw new BadRequestError(`Field "workspaceId" exceeds maximum length of ${MAX_WORKSPACE_ID_LENGTH} characters`);
+  }
+  if (extractedWsId.includes('\0')) {
+    throw new BadRequestError('Field "workspaceId" contains illegal NUL character');
+  }
+
   // Code validation
   if (code === undefined || code === null) {
     throw new BadRequestError('Field "code" is required');
@@ -66,8 +74,11 @@ export function validateExecutionInput(
     );
   }
 
-  // Timeout validation
-  const parsedTimeout = typeof timeoutMs === 'number' ? timeoutMs : Number(timeoutMs);
+  // Timeout validation: reject arrays, booleans, objects, null, or blank strings
+  const isValidTimeoutType =
+    typeof timeoutMs === 'number' ||
+    (typeof timeoutMs === 'string' && timeoutMs.trim().length > 0);
+  const parsedTimeout = isValidTimeoutType ? Number(timeoutMs) : NaN;
   if (!Number.isFinite(parsedTimeout) || !Number.isInteger(parsedTimeout)) {
     throw new BadRequestError('Field "timeoutMs" must be an integer');
   }
@@ -85,83 +96,96 @@ export function validateExecutionInput(
   };
 }
 
-export async function executeCode(req: Request, res: Response, next: NextFunction) {
-  const startTime = Date.now();
-  try {
-    const rawWorkspaceId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-    const validated = validateExecutionInput(rawWorkspaceId, req.body);
-    const triggeredBy = (req as any).user?.id || 'usr_anonymous';
+export type RunnerLike = Pick<typeof scriptRunner, 'execute'>;
 
-    // Duplicate-request & concurrent execution prevention per workspace
-    if (activeWorkspaceExecutions.has(validated.workspaceId)) {
-      throw new ConflictError(
-        `An execution job is already in progress for workspace "${validated.workspaceId}"`
-      );
-    }
-
-    activeWorkspaceExecutions.add(validated.workspaceId);
-
+export function createExecuteHandler(runner: RunnerLike = scriptRunner) {
+  return async function handleExecuteCode(req: Request, res: Response, next: NextFunction) {
+    const startTime = Date.now();
     try {
-      const result = await scriptRunner.execute({
-        workspaceId: validated.workspaceId,
-        runtime: validated.runtime,
-        code: validated.code,
-        timeoutMs: validated.timeoutMs,
-      });
+      const rawWorkspaceId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      const validated = validateExecutionInput(rawWorkspaceId, req.body);
+      const triggeredBy = (req as any).user?.id || 'usr_anonymous';
 
-      const completedAt = new Date();
-      const durationMs = typeof result.durationMs === 'number' && result.durationMs >= 0
-        ? result.durationMs
-        : Math.max(0, completedAt.getTime() - startTime);
-
-      // Audit log execution job if database is available
-      if (isDatabaseConnected() && validated.workspaceId) {
-        try {
-          await ExecutionJobModel.create({
-            workspaceId: validated.workspaceId,
-            triggeredBy,
-            command: `${validated.runtime} execution`,
-            status: result.status,
-            exitCode: result.exitCode,
-            output: result.output,
-            error: result.error,
-            durationMs,
-            completedAt,
-          });
-        } catch {
-          // Non-blocking audit failure
-        }
+      // Duplicate-request & concurrent execution prevention per workspace
+      if (activeWorkspaceExecutions.has(validated.workspaceId)) {
+        throw new ConflictError(
+          `An execution job is already in progress for workspace "${validated.workspaceId}"`
+        );
       }
 
-      return sendSuccess(res, { ...result, durationMs }, 'Code executed successfully', 200);
-    } catch (execErr: any) {
-      const completedAt = new Date();
-      const durationMs = Math.max(0, completedAt.getTime() - startTime);
+      activeWorkspaceExecutions.add(validated.workspaceId);
 
-      // Audit log failed execution job if database is available
-      if (isDatabaseConnected() && validated.workspaceId) {
-        try {
-          await ExecutionJobModel.create({
-            workspaceId: validated.workspaceId,
-            triggeredBy,
-            command: `${validated.runtime} execution`,
-            status: 'failed',
-            exitCode: null,
-            output: '',
-            error: execErr?.message || 'Execution failed',
-            durationMs,
-            completedAt,
-          });
-        } catch {
-          // Non-blocking audit failure
+      try {
+        const result = await runner.execute({
+          workspaceId: validated.workspaceId,
+          runtime: validated.runtime,
+          code: validated.code,
+          timeoutMs: validated.timeoutMs,
+        });
+
+        const completedAt = new Date();
+        const durationMs = typeof result.durationMs === 'number' && Number.isFinite(result.durationMs) && result.durationMs >= 0
+          ? result.durationMs
+          : Math.max(0, completedAt.getTime() - startTime);
+
+        const normalizedResult = {
+          ...result,
+          workspaceId: result.workspaceId || validated.workspaceId,
+          output: typeof result.output === 'string' ? result.output : '',
+          durationMs,
+        };
+
+        // Audit log execution job if database is available
+        if (isDatabaseConnected() && validated.workspaceId) {
+          try {
+            await ExecutionJobModel.create({
+              workspaceId: validated.workspaceId,
+              triggeredBy,
+              command: `${validated.runtime} execution`,
+              status: normalizedResult.status,
+              exitCode: normalizedResult.exitCode,
+              output: normalizedResult.output,
+              error: normalizedResult.error,
+              durationMs,
+              completedAt,
+            });
+          } catch {
+            // Non-blocking audit failure
+          }
         }
-      }
 
-      throw execErr;
-    } finally {
-      activeWorkspaceExecutions.delete(validated.workspaceId);
+        return sendSuccess(res, normalizedResult, 'Code executed successfully', 200);
+      } catch (execErr: any) {
+        const completedAt = new Date();
+        const durationMs = Math.max(0, completedAt.getTime() - startTime);
+
+        // Audit log failed execution job if database is available
+        if (isDatabaseConnected() && validated.workspaceId) {
+          try {
+            await ExecutionJobModel.create({
+              workspaceId: validated.workspaceId,
+              triggeredBy,
+              command: `${validated.runtime} execution`,
+              status: 'failed',
+              exitCode: null,
+              output: '',
+              error: execErr?.message || 'Execution failed',
+              durationMs,
+              completedAt,
+            });
+          } catch {
+            // Non-blocking audit failure
+          }
+        }
+
+        throw execErr;
+      } finally {
+        activeWorkspaceExecutions.delete(validated.workspaceId);
+      }
+    } catch (err) {
+      return next(err);
     }
-  } catch (err) {
-    return next(err);
-  }
+  };
 }
+
+export const executeCode = createExecuteHandler(scriptRunner);

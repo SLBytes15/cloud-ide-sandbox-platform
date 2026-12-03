@@ -101,10 +101,17 @@ export async function getWorkspaceFiles(req: Request, res: Response, next: NextF
 export async function createFile(req: Request, res: Response, next: NextFunction) {
   try {
     const workspaceId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    if (!workspaceId) throw new BadRequestError('Workspace ID is required');
+
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      throw new BadRequestError('Request body must be a valid JSON object');
+    }
+
     const { name, path, type = 'file', parentId = null, content = '' } = req.body;
 
-    if (!workspaceId) throw new BadRequestError('Workspace ID is required');
-    if (!name || typeof name !== 'string') throw new BadRequestError('File name is required');
+    if (!name || typeof name !== 'string' || !name.trim() || name.includes('\0')) {
+      throw new BadRequestError('File name is required and must be a valid string');
+    }
     if (!path || typeof path !== 'string') throw new BadRequestError('File path is required');
 
     const pathValidation = normalizeAndValidatePath(path);
@@ -216,9 +223,13 @@ export async function getFileById(req: Request, res: Response, next: NextFunctio
 export async function updateFileContent(req: Request, res: Response, next: NextFunction) {
   try {
     const fileId = Array.isArray(req.params.fileId) ? req.params.fileId[0] : req.params.fileId;
-    const { content } = req.body;
-
     if (!fileId) throw new BadRequestError('File ID is required');
+
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      throw new BadRequestError('Request body must be a valid JSON object');
+    }
+
+    const { content } = req.body;
     if (typeof content !== 'string') throw new BadRequestError('Content must be a string');
 
     const size = Buffer.byteLength(content, 'utf8');
