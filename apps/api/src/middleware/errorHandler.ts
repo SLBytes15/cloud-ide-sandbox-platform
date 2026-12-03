@@ -40,7 +40,13 @@ export function errorHandler(
     return sendError(res, 'Resource with duplicate key already exists in database', 409, 'CONFLICT');
   }
 
-  // 5. Handle MongoDB / Database unavailable connection and network errors
+  // 5. Handle body-parser payload too large (413)
+  if (err.status === 413 || err.statusCode === 413) {
+    logger.warn('Payload exceeds configured size limit');
+    return sendError(res, 'Request payload exceeds maximum allowed size', 413, 'PAYLOAD_TOO_LARGE');
+  }
+
+  // 6. Handle MongoDB / Database unavailable connection and network errors
   if (
     err.name === 'MongoServerSelectionError' ||
     err.name === 'MongoNetworkError' ||
@@ -50,7 +56,7 @@ export function errorHandler(
     return sendError(res, 'Database service is currently unavailable. Please retry later.', 503, 'DATABASE_UNAVAILABLE');
   }
 
-  // 6. Standard ApiError or generic internal server error
+  // 7. Standard ApiError or generic internal server error
   const statusCode = err.statusCode || 500;
   const errorCode = err.code || 'INTERNAL_SERVER_ERROR';
   const isProduction = process.env.NODE_ENV === 'production';

@@ -19,9 +19,9 @@ export function createApp() {
     })
   );
 
-  // Body Parsing
-  app.use(express.json());
-  app.use(express.urlencoded({ extended: true }));
+  // Body Parsing (1mb limit supports MAX_CODE_LENGTH=500000 in execution payloads)
+  app.use(express.json({ limit: '1mb' }));
+  app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
   // Logging
   app.use(requestLogger);

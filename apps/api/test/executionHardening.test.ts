@@ -312,6 +312,29 @@ describe('Execution Job API Foundation & Input Validation (Task 1.D)', () => {
     await updateFileContent(arrayUpdateCtx.req, arrayUpdateCtx.res, arrayUpdateCtx.next);
     assert.ok(arrayUpdateCtx.getNextErr() instanceof BadRequestError);
   });
+
+  it('should coerce missing exitCode or non-string output to null and empty string in normalized execution result', async () => {
+    const wsId = 'ws_normalize_mock';
+    const sparseRunner = createExecuteHandler({
+      async execute(opts) {
+        return {
+          jobId: 'job_sparse',
+          workspaceId: opts.workspaceId,
+          status: 'timeout',
+          output: undefined as any,
+          exitCode: undefined as any,
+          durationMs: -5,
+        };
+      },
+    });
+    const ctx = createMockExpress({ code: 'console.log(1)', runtime: 'node' }, { id: wsId });
+    await sparseRunner(ctx.req, ctx.res, ctx.next);
+    assert.equal(ctx.getNextErr(), null);
+    assert.equal(ctx.res.statusCode, 200);
+    assert.equal(ctx.res.body.data.output, '');
+    assert.equal(ctx.res.body.data.exitCode, null);
+    assert.ok(ctx.res.body.data.durationMs >= 0);
+  });
 });
 
 describe('Fallback File Storage Idempotency & Cascade Deletion (Task 1.B)', () => {
