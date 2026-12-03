@@ -42,6 +42,40 @@ export function updateWorkspaceEditorState(states, workspaceId, update) {
   return next;
 }
 
+export function openWorkspaceFile(state, workspaceId, path) {
+  const isOpen = state.openTabs.some((tab) => tab.path === path);
+  const name = path.split('/').pop() || path;
+
+  return {
+    ...state,
+    openTabs: isOpen
+      ? state.openTabs
+      : [...state.openTabs, { id: `${workspaceId}:${path}`, name, path }],
+    activeTabPath: path,
+  };
+}
+
+export function closeWorkspaceFile(state, path) {
+  const openTabs = state.openTabs.filter((tab) => tab.path !== path);
+  return {
+    ...state,
+    openTabs,
+    activeTabPath: state.activeTabPath === path
+      ? (openTabs[openTabs.length - 1]?.path || '')
+      : state.activeTabPath,
+  };
+}
+
+export function updateWorkspaceFileContent(state, path, content) {
+  return {
+    ...state,
+    fileBuffers: new Map(state.fileBuffers).set(path, content),
+    openTabs: state.openTabs.map((tab) =>
+      tab.path === path ? { ...tab, isDirty: true } : tab,
+    ),
+  };
+}
+
 /**
  * Replace server file data while retaining unsaved buffers for this workspace.
  * @param {WorkspaceEditorState} current

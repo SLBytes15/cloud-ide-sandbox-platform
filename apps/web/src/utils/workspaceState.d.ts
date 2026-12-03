@@ -27,6 +27,17 @@ export function updateWorkspaceEditorState(
   workspaceId: string,
   update: (state: WorkspaceEditorState) => WorkspaceEditorState,
 ): Map<string, WorkspaceEditorState>;
+export function openWorkspaceFile(
+  state: WorkspaceEditorState,
+  workspaceId: string,
+  path: string,
+): WorkspaceEditorState;
+export function closeWorkspaceFile(state: WorkspaceEditorState, path: string): WorkspaceEditorState;
+export function updateWorkspaceFileContent(
+  state: WorkspaceEditorState,
+  path: string,
+  content: string,
+): WorkspaceEditorState;
 export function replaceWorkspaceFiles(
   current: WorkspaceEditorState,
   fileTree: FileTreeItem[],

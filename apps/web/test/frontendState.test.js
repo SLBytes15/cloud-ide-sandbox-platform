@@ -3,8 +3,11 @@ import assert from 'node:assert/strict';
 import {
   createEditorModelPath,
   createWorkspaceEditorState,
+  closeWorkspaceFile,
+  openWorkspaceFile,
   removeFileTreeItem,
   replaceWorkspaceFiles,
+  updateWorkspaceFileContent,
   updateWorkspaceEditorState,
 } from '../src/utils/workspaceState.js';
 import {
@@ -24,6 +27,42 @@ import {
   resolveExecutionFlow,
 } from '../src/utils/executionFlow.js';
 import { executeExecutionRequest } from '../src/utils/executionApi.js';
+import { withRequestTimeout } from '../src/utils/requestTimeout.js';
+
+test('opening, switching, and closing file tabs preserves each file buffer', () => {
+  const initial = createWorkspaceEditorState([], [
+    { path: '/src/one.js', content: 'one' },
+    { path: '/src/two.js', content: 'two' },
+  ]);
+  const first = openWorkspaceFile(initial, 'ws-1', '/src/one.js');
+  const second = openWorkspaceFile(first, 'ws-1', '/src/two.js');
+  const switched = openWorkspaceFile(second, 'ws-1', '/src/one.js');
+
+  assert.deepEqual(switched.openTabs.map((tab) => tab.path), ['/src/one.js', '/src/two.js']);
+  assert.equal(switched.activeTabPath, '/src/one.js');
+  assert.equal(switched.fileBuffers.get(switched.activeTabPath), 'one');
+
+  const closed = closeWorkspaceFile(switched, '/src/one.js');
+  assert.deepEqual(closed.openTabs.map((tab) => tab.path), ['/src/two.js']);
+  assert.equal(closed.activeTabPath, '/src/two.js');
+  assert.equal(closed.fileBuffers.get('/src/two.js'), 'two');
+});
+
+test('editor content changes update the active file buffer and mark its tab dirty', () => {
+  const initial = createWorkspaceEditorState([], [
+    { path: '/src/one.js', content: 'one' },
+    { path: '/src/two.js', content: 'two' },
+  ], [
+    { id: 'one', name: 'one.js', path: '/src/one.js' },
+    { id: 'two', name: 'two.js', path: '/src/two.js' },
+  ], '/src/one.js');
+
+  const updated = updateWorkspaceFileContent(initial, '/src/one.js', 'edited');
+  assert.equal(updated.fileBuffers.get('/src/one.js'), 'edited');
+  assert.equal(updated.fileBuffers.get('/src/two.js'), 'two');
+  assert.equal(updated.openTabs.find((tab) => tab.path === '/src/one.js').isDirty, true);
+  assert.equal(updated.openTabs.find((tab) => tab.path === '/src/two.js').isDirty, undefined);
+});
 
 test('workspace buffers and tabs remain isolated for identical paths', () => {
   let states = new Map([
@@ -155,6 +194,7 @@ test('shared execution jobs adapt into the panel without inventing pending resul
 test('execution flow prevents duplicate submissions while pending', () => {
   const pending = beginExecutionFlow(createExecutionFlowState());
   assert.equal(pending.status, 'pending');
+  assert.equal(pending.result, undefined);
   assert.equal(pending.requestId, 1);
   assert.equal(beginExecutionFlow(pending), pending);
 });
@@ -309,6 +349,39 @@ test('execution API rejects results for a different workspace', async () => {
     })),
     { message: 'The execution API returned an invalid result.' },
   );
+});
+
+test('execution API times out a stalled request and aborts its fetch', async () => {
+  let aborted = false;
+  await assert.rejects(
+    executeExecutionRequest({
+      workspaceId: 'ws-1',
+      filePath: '/src/index.js',
+      content: 'console.log(42)',
+      runtime: 'node',
+    }, (_url, options) => new Promise((_resolve, reject) => {
+      options.signal.addEventListener('abort', () => {
+        aborted = true;
+        reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+      });
+    }), 5),
+    { message: 'Request timed out after 5 ms.' },
+  );
+  assert.equal(aborted, true);
+});
+
+test('request timeout aborts backend work instead of leaving the UI pending', async () => {
+  let aborted = false;
+  await assert.rejects(
+    withRequestTimeout((signal) => new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => {
+        aborted = true;
+        reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+      });
+    }), 5),
+    { message: 'Request timed out after 5 ms.' },
+  );
+  assert.equal(aborted, true);
 });
 
 test('execution success and failure results retain the supplied status and output fields', () => {

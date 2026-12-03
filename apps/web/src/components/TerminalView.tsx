@@ -173,6 +173,28 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
     };
   }, [workspaceId]);
 
+  useEffect(() => {
+    if (isMinimized) return;
+
+    const term = xtermInstanceRef.current;
+    const fitAddon = fitAddonRef.current;
+    const socket = socketRef.current;
+    if (!term || !fitAddon) return;
+
+    try {
+      fitAddon.fit();
+      if (socket && socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({
+          event: 'terminal:resize',
+          payload: { workspaceId, cols: term.cols, rows: term.rows },
+          timestamp: new Date().toISOString(),
+        }));
+      }
+    } catch {
+      // The terminal can be hidden or detached during a workspace transition.
+    }
+  }, [isMinimized, workspaceId]);
+
   const handleClear = () => {
     xtermInstanceRef.current?.clear();
   };
@@ -204,9 +226,11 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
         </div>
       </div>
 
-      {!isMinimized && (
-        <div className="terminal-dock-body" ref={terminalRef} />
-      )}
+      <div
+        className="terminal-dock-body"
+        ref={terminalRef}
+        style={{ display: isMinimized ? 'none' : undefined }}
+      />
     </div>
   );
 };

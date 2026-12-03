@@ -14,6 +14,7 @@ import { Code2, Play, Save, Terminal as TerminalIcon, Cpu } from 'lucide-react';
 import { getLanguageFromPath } from '../utils/language.js';
 import { executeWasmFallback } from '../utils/wasmeval.js';
 import { executeExecutionRequest } from '../utils/executionApi.js';
+import { DEFAULT_REQUEST_TIMEOUT_MS, withRequestTimeout } from '../utils/requestTimeout.js';
 import type { ExecutionResult } from '../utils/executionState.js';
 import type { ExecutionFlowState, ExecutionRunContext } from '../utils/executionFlow.js';
 import {
@@ -24,8 +25,11 @@ import {
 } from '../utils/executionFlow.js';
 import {
   createWorkspaceEditorState,
+  closeWorkspaceFile,
+  openWorkspaceFile,
   removeFileTreeItem,
   replaceWorkspaceFiles,
+  updateWorkspaceFileContent,
   updateWorkspaceEditorState,
 } from '../utils/workspaceState.js';
 
@@ -64,11 +68,14 @@ export const CloudIde: React.FC<CloudIdeProps> = ({ execute = executeExecutionRe
   // Load workspaces from backend API on mount
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
     const fetchWorkspaces = async () => {
       try {
-        const res = await fetch('/api/v1/workspaces');
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const json = await res.json();
+        const json = await withRequestTimeout(async (signal) => {
+          const res = await fetch('/api/v1/workspaces', { signal });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.json();
+        }, DEFAULT_REQUEST_TIMEOUT_MS, controller.signal);
         if (!cancelled && json.success && Array.isArray(json.data) && json.data.length > 0) {
           setWorkspaces(json.data);
           setActiveWorkspaceId((currentId) =>
@@ -76,28 +83,43 @@ export const CloudIde: React.FC<CloudIdeProps> = ({ execute = executeExecutionRe
               ? currentId
               : json.data[0].id,
           );
+        } else if (!cancelled && (!json.success || !Array.isArray(json.data))) {
+          throw new Error(json.message || 'Unexpected workspace response');
         }
-      } catch {
-        // Sample workspaces remain available, and file loading reports API failure below.
+      } catch (error) {
+        if (cancelled) return;
+        const message = error instanceof Error ? error.message : 'Unknown error';
+        setStatusMessage(`Workspace request failed; showing sample workspace. ${message}`);
       }
     };
     void fetchWorkspaces();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
   }, []);
 
   // Load workspace files when active workspace changes
   useEffect(() => {
     if (!activeWorkspaceId) return;
     let cancelled = false;
+    const controller = new AbortController();
     const workspaceId = activeWorkspaceId;
     setFileLoadStates((prev) => ({ ...prev, [workspaceId]: { status: 'loading' } }));
 
     const fetchWorkspaceFiles = async () => {
       try {
-        const res = await fetch(`/api/v1/workspaces/${workspaceId}/files`);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const json = await res.json();
-        if (!json.success || !json.data) throw new Error(json.message || 'Unexpected workspace response');
+        const json = await withRequestTimeout(async (signal) => {
+          const res = await fetch(`/api/v1/workspaces/${encodeURIComponent(workspaceId)}/files`, { signal });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.json();
+        }, DEFAULT_REQUEST_TIMEOUT_MS, controller.signal);
+        if (!json.success || !json.data) {
+          const message = typeof json.error?.message === 'string'
+            ? json.error.message
+            : json.message;
+          throw new Error(message || 'Unexpected workspace response');
+        }
         if (cancelled) return;
         const files = Array.isArray(json.data.files) ? json.data.files as FileNode[] : [];
         setWorkspaceEditors((prev) => updateWorkspaceEditorState(prev, workspaceId, (state) =>
@@ -115,7 +137,10 @@ export const CloudIde: React.FC<CloudIdeProps> = ({ execute = executeExecutionRe
     };
 
     void fetchWorkspaceFiles();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
   }, [activeWorkspaceId, fileLoadAttempt]);
 
   const activeEditor = workspaceEditors.get(activeWorkspaceId) || createWorkspaceEditorState([], []);
@@ -123,40 +148,29 @@ export const CloudIde: React.FC<CloudIdeProps> = ({ execute = executeExecutionRe
   const fileLoadState = fileLoadStates[activeWorkspaceId];
 
   const handleSelectFile = (path: string) => {
-    setWorkspaceEditors((prev) => updateWorkspaceEditorState(prev, activeWorkspaceId, (state) => {
-      const existing = state.openTabs.some((tab) => tab.path === path);
-      const name = path.split('/').pop() || path;
-      return {
-        ...state,
-        openTabs: existing ? state.openTabs : [...state.openTabs, { id: `${activeWorkspaceId}:${path}`, name, path }],
-        activeTabPath: path,
-      };
-    }));
+    setWorkspaceEditors((prev) => updateWorkspaceEditorState(
+      prev,
+      activeWorkspaceId,
+      (state) => openWorkspaceFile(state, activeWorkspaceId, path),
+    ));
   };
 
   const handleCloseTab = (path: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    setWorkspaceEditors((prev) => updateWorkspaceEditorState(prev, activeWorkspaceId, (state) => {
-      const remaining = state.openTabs.filter((tab) => tab.path !== path);
-      return {
-        ...state,
-        openTabs: remaining,
-        activeTabPath: state.activeTabPath === path
-          ? (remaining[remaining.length - 1]?.path || '')
-          : state.activeTabPath,
-      };
-    }));
+    setWorkspaceEditors((prev) => updateWorkspaceEditorState(
+      prev,
+      activeWorkspaceId,
+      (state) => closeWorkspaceFile(state, path),
+    ));
   };
 
   const handleContentChange = (newContent: string) => {
     if (!activeTabPath) return;
-    setWorkspaceEditors((prev) => updateWorkspaceEditorState(prev, activeWorkspaceId, (state) => ({
-      ...state,
-      fileBuffers: new Map(state.fileBuffers).set(activeTabPath, newContent),
-      openTabs: state.openTabs.map((tab) =>
-        tab.path === activeTabPath ? { ...tab, isDirty: true } : tab,
-      ),
-    })));
+    setWorkspaceEditors((prev) => updateWorkspaceEditorState(
+      prev,
+      activeWorkspaceId,
+      (state) => updateWorkspaceFileContent(state, activeTabPath, newContent),
+    ));
   };
 
   const handleSaveActiveFile = () => {
@@ -377,12 +391,11 @@ export const CloudIde: React.FC<CloudIdeProps> = ({ execute = executeExecutionRe
           )}
 
           {/* Docked Interactive Terminal */}
-          {showTerminal && (
-            <TerminalView
-              workspaceId={activeWorkspace?.id || 'ws_default'}
-              onToggleMinimize={() => setShowTerminal((prev) => !prev)}
-            />
-          )}
+          <TerminalView
+            workspaceId={activeWorkspace?.id || 'ws_default'}
+            isMinimized={!showTerminal}
+            onToggleMinimize={() => setShowTerminal((prev) => !prev)}
+          />
         </main>
       </div>
 
@@ -398,7 +411,7 @@ export const CloudIde: React.FC<CloudIdeProps> = ({ execute = executeExecutionRe
         </div>
         <div className="statusbar-right">
           <span className="status-item">Zaalima Cloud IDE v0.1.0</span>
-          <span className="status-item">Execution: contract pending</span>
+          <span className="status-item">Execution: API adapter configured</span>
         </div>
       </footer>
     </div>
