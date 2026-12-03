@@ -101,8 +101,10 @@ export class ExecutionJobManager {
   create(request: ExecutionRequest): ExecutionJob {
     const validated = validateExecutionRequest(request);
     const now = this.now();
+    const id = this.idFactory();
+    if (this.jobs.has(id)) throw new Error('Execution job ID already exists');
     const job: ExecutionJob = {
-      id: this.idFactory(),
+      id,
       workspaceId: validated.workspaceId,
       command: validated.command ?? validated.entryFile ?? '',
       status: 'pending',
@@ -118,8 +120,21 @@ export class ExecutionJobManager {
   transition(jobId: string, status: ExecutionStatus, details: Partial<ExecutionJob> = {}): ExecutionJob {
     const job = this.jobs.get(jobId);
     if (!job) throw new Error(`Unknown execution job: ${jobId}`);
+    const validTransition =
+      (job.status === 'pending' && (status === 'running' || status === 'failed'))
+      || (job.status === 'running' && (
+        status === 'completed' || status === 'failed' || status === 'timeout'
+      ));
+    if (!validTransition) {
+      throw new Error(`Invalid execution job transition: ${job.status} -> ${status}`);
+    }
+
     job.status = status;
-    Object.assign(job, details);
+    if (details.exitCode !== undefined) job.exitCode = details.exitCode;
+    if (details.stdout !== undefined) job.stdout = details.stdout;
+    if (details.stderr !== undefined) job.stderr = details.stderr;
+    if (details.error !== undefined) job.error = details.error;
+    if (details.durationMs !== undefined) job.durationMs = details.durationMs;
     if (status === 'completed' || status === 'failed' || status === 'timeout') {
       job.completedAt = new Date(this.now()).toISOString();
     }
@@ -162,8 +177,9 @@ export class ExecutionRuntime {
   }
 
   async execute(request: ExecutionRequest): Promise<ExecutionJob> {
+    const validatedRequest = validateExecutionRequest(request);
     const adapter = await this.ensureRuntimeAvailable();
-    const job = this.jobs.create(request);
+    const job = this.jobs.create(validatedRequest);
     const running = this.jobs.transition(job.id, 'running');
     const startedAt = Date.now();
     const controller = new AbortController();
@@ -175,31 +191,32 @@ export class ExecutionRuntime {
       const stderrValue = stderr.truncated
         ? `${stderr.value}\n[output truncated]`
         : stderr.value;
-      const completed = this.jobs.transition(job.id, 'completed', {
-        exitCode: result.exitCode,
-        stdout: stdout.truncated ? `${stdout.value}\n[output truncated]` : stdout.value,
-        stderr: stderrValue,
-        durationMs: Date.now() - startedAt
-      });
-      await this.cleanupOrFail(adapter, job.id, completed, Date.now() - startedAt);
-      return this.jobs.get(job.id) ?? completed;
-    } catch (error) {
-      if (error instanceof ExecutionTimeoutError) {
-        const timeoutJob = this.jobs.transition(job.id, 'timeout', {
-          exitCode: null,
-          error: error.message,
-          durationMs: Date.now() - startedAt
+      const stdoutValue = stdout.truncated ? `${stdout.value}\n[output truncated]` : stdout.value;
+      const durationMs = Date.now() - startedAt;
+      const cleanupSucceeded = await this.cleanup(adapter, job.id);
+      if (!cleanupSucceeded) {
+        return this.jobs.transition(job.id, 'failed', {
+          exitCode: result.exitCode,
+          stdout: stdoutValue,
+          stderr: stderrValue,
+          error: 'Cleanup failed',
+          durationMs
         });
-        await this.cleanupOrFail(adapter, job.id, timeoutJob, Date.now() - startedAt);
-        return this.jobs.get(job.id) ?? timeoutJob;
       }
-      const failed = this.jobs.transition(job.id, 'failed', {
+      return this.jobs.transition(job.id, 'completed', {
+        exitCode: result.exitCode,
+        stdout: stdoutValue,
+        stderr: stderrValue,
+        durationMs
+      });
+    } catch (error) {
+      const timedOut = error instanceof ExecutionTimeoutError;
+      const cleanupSucceeded = await this.cleanup(adapter, job.id);
+      return this.jobs.transition(job.id, cleanupSucceeded && timedOut ? 'timeout' : 'failed', {
         exitCode: null,
-        error: 'Execution failed',
+        error: `${timedOut ? 'Execution timed out' : 'Execution failed'}${cleanupSucceeded ? '' : '; cleanup failed'}`,
         durationMs: Date.now() - startedAt
       });
-      await this.cleanupOrFail(adapter, job.id, failed, Date.now() - startedAt);
-      return this.jobs.get(job.id) ?? failed;
     }
   }
 
@@ -221,20 +238,20 @@ export class ExecutionRuntime {
     throw new RuntimeUnavailableError();
   }
 
-  private async cleanupOrFail(
-    adapter: RuntimeAdapter,
-    jobId: string,
-    job: ExecutionJob,
-    durationMs: number
-  ): Promise<void> {
+  private async cleanup(adapter: RuntimeAdapter, jobId: string): Promise<boolean> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      await adapter.cleanup(jobId);
+      await Promise.race([
+        Promise.resolve().then(() => adapter.cleanup(jobId)),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('Cleanup timed out')), this.timeoutMs);
+        })
+      ]);
+      return true;
     } catch {
-      this.jobs.transition(jobId, 'failed', {
-        exitCode: job.exitCode,
-        error: `${job.error ? `${job.error}; ` : ''}Cleanup failed`,
-        durationMs
-      });
+      return false;
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 
