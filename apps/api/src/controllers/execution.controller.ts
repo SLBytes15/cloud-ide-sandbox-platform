@@ -132,6 +132,9 @@ export function createExecuteHandler(runner: RunnerLike = scriptRunner) {
           ...result,
           workspaceId: result.workspaceId || validated.workspaceId,
           output: typeof result.output === 'string' ? result.output : '',
+          exitCode: typeof result.exitCode === 'number' && Number.isInteger(result.exitCode)
+            ? result.exitCode
+            : null,
           durationMs,
         };
 
@@ -158,6 +161,7 @@ export function createExecuteHandler(runner: RunnerLike = scriptRunner) {
       } catch (execErr: any) {
         const completedAt = new Date();
         const durationMs = Math.max(0, completedAt.getTime() - startTime);
+        const failureStatus = execErr?.name === 'ExecutionTimeoutError' ? 'timeout' : 'failed';
 
         // Audit log failed execution job if database is available
         if (isDatabaseConnected() && validated.workspaceId) {
@@ -166,7 +170,7 @@ export function createExecuteHandler(runner: RunnerLike = scriptRunner) {
               workspaceId: validated.workspaceId,
               triggeredBy,
               command: `${validated.runtime} execution`,
-              status: 'failed',
+              status: failureStatus,
               exitCode: null,
               output: '',
               error: execErr?.message || 'Execution failed',
