@@ -1,10 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import type { WorkspaceSummary, FileTreeItem, FileNode } from '@cloud-ide/shared';
-import {
-  mockWorkspaceSummaries,
-  mockFileTree,
-  mockFileNodes,
-} from '@cloud-ide/shared';
+import type { WorkspaceSummary, FileNode } from '@cloud-ide/shared';
 import { FileTreeExplorer } from './FileTreeExplorer.js';
 import { TabBar } from './TabBar.js';
 import { MonacoEditorView } from './MonacoEditorView.js';
@@ -14,9 +9,11 @@ import { Code2, Play, Save, Terminal as TerminalIcon, Cpu } from 'lucide-react';
 import { getLanguageFromPath } from '../utils/language.js';
 import { executeWasmFallback } from '../utils/wasmeval.js';
 import { executeExecutionRequest } from '../utils/executionApi.js';
+import { createWorkspaceFile, deleteWorkspaceFile, saveWorkspaceFile } from '../utils/fileApi.js';
 import { DEFAULT_REQUEST_TIMEOUT_MS, withRequestTimeout } from '../utils/requestTimeout.js';
 import type { ExecutionResult } from '../utils/executionState.js';
 import type { ExecutionFlowState, ExecutionRunContext } from '../utils/executionFlow.js';
+import type { WorkspaceEditorState } from '../utils/workspaceState.js';
 import {
   beginExecutionFlow,
   createExecutionFlowState,
@@ -24,19 +21,44 @@ import {
   resolveExecutionFlow,
 } from '../utils/executionFlow.js';
 import {
+  addWorkspaceFile,
   createWorkspaceEditorState,
   closeWorkspaceFile,
+  findWorkspaceFile,
+  markWorkspaceFileSaved,
   openWorkspaceFile,
-  removeFileTreeItem,
+  removeWorkspaceFileState,
   replaceWorkspaceFiles,
   updateWorkspaceFileContent,
   updateWorkspaceEditorState,
 } from '../utils/workspaceState.js';
 
+type WorkspaceLoadState =
+  | { status: 'loading' }
+  | { status: 'ready' }
+  | { status: 'empty' }
+  | { status: 'error'; message: string };
+
 type WorkspaceFileLoadState =
   | { status: 'loading' }
   | { status: 'ready' }
   | { status: 'error'; message: string };
+
+async function readApiResponse(response: Response) {
+  let payload;
+  try {
+    payload = await response.json();
+  } catch {
+    throw new Error(`The API returned an invalid response (HTTP ${response.status}).`);
+  }
+  if (!response.ok) {
+    const message = typeof payload?.error?.message === 'string'
+      ? payload.error.message
+      : `HTTP ${response.status}`;
+    throw new Error(message);
+  }
+  return payload;
+}
 
 export interface CloudIdeProps {
   /** Optional execution override for embedding and tests. */
@@ -44,52 +66,50 @@ export interface CloudIdeProps {
 }
 
 export const CloudIde: React.FC<CloudIdeProps> = ({ execute = executeExecutionRequest }) => {
-  const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>(mockWorkspaceSummaries);
-  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>(mockWorkspaceSummaries[0]?.id || '');
-  const [workspaceEditors, setWorkspaceEditors] = useState(() => new Map([
-    [mockWorkspaceSummaries[0]?.id || '', createWorkspaceEditorState(
-      mockFileTree,
-      mockFileNodes,
-      [
-        { id: '1', name: 'index.js', path: '/src/index.js' },
-        { id: '2', name: 'README.md', path: '/README.md' },
-      ],
-      '/src/index.js',
-    )],
-  ]));
+  const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>([]);
+  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>('');
+  const [workspaceEditors, setWorkspaceEditors] = useState<Map<string, WorkspaceEditorState>>(() => new Map());
+  const [workspaceLoadState, setWorkspaceLoadState] = useState<WorkspaceLoadState>({ status: 'loading' });
+  const [workspaceLoadAttempt, setWorkspaceLoadAttempt] = useState(0);
   const [fileLoadStates, setFileLoadStates] = useState<Record<string, WorkspaceFileLoadState>>({});
   const [fileLoadAttempt, setFileLoadAttempt] = useState(0);
+  const [busyFileIds, setBusyFileIds] = useState<Set<string>>(() => new Set());
   const [statusMessage, setStatusMessage] = useState<string>('Ready');
   const [showTerminal, setShowTerminal] = useState<boolean>(true);
   const [showExecutionPanel, setShowExecutionPanel] = useState(false);
   const [executionFlow, setExecutionFlow] = useState<ExecutionFlowState>(createExecutionFlowState);
   const executionFlowRef = useRef(executionFlow);
 
-  // Load workspaces from backend API on mount
+  // Load workspaces from the backend API.
   useEffect(() => {
     let cancelled = false;
     const controller = new AbortController();
+    setWorkspaceLoadState({ status: 'loading' });
     const fetchWorkspaces = async () => {
       try {
         const json = await withRequestTimeout(async (signal) => {
           const res = await fetch('/api/v1/workspaces', { signal });
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          return res.json();
+          return readApiResponse(res);
         }, DEFAULT_REQUEST_TIMEOUT_MS, controller.signal);
-        if (!cancelled && json.success && Array.isArray(json.data) && json.data.length > 0) {
+        if (!json.success || !Array.isArray(json.data)) {
+          const message = typeof json.error?.message === 'string' ? json.error.message : json.message;
+          throw new Error(message || 'Unexpected workspace response');
+        }
+        if (!cancelled) {
           setWorkspaces(json.data);
           setActiveWorkspaceId((currentId) =>
             json.data.some((workspace: WorkspaceSummary) => workspace.id === currentId)
               ? currentId
-              : json.data[0].id,
+              : (json.data[0]?.id || ''),
           );
-        } else if (!cancelled && (!json.success || !Array.isArray(json.data))) {
-          throw new Error(json.message || 'Unexpected workspace response');
+          setWorkspaceLoadState(json.data.length > 0 ? { status: 'ready' } : { status: 'empty' });
         }
       } catch (error) {
         if (cancelled) return;
         const message = error instanceof Error ? error.message : 'Unknown error';
-        setStatusMessage(`Workspace request failed; showing sample workspace. ${message}`);
+        setWorkspaces([]);
+        setActiveWorkspaceId('');
+        setWorkspaceLoadState({ status: 'error', message });
       }
     };
     void fetchWorkspaces();
@@ -97,7 +117,7 @@ export const CloudIde: React.FC<CloudIdeProps> = ({ execute = executeExecutionRe
       cancelled = true;
       controller.abort();
     };
-  }, []);
+  }, [workspaceLoadAttempt]);
 
   // Load workspace files when active workspace changes
   useEffect(() => {
@@ -111,8 +131,7 @@ export const CloudIde: React.FC<CloudIdeProps> = ({ execute = executeExecutionRe
       try {
         const json = await withRequestTimeout(async (signal) => {
           const res = await fetch(`/api/v1/workspaces/${encodeURIComponent(workspaceId)}/files`, { signal });
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          return res.json();
+          return readApiResponse(res);
         }, DEFAULT_REQUEST_TIMEOUT_MS, controller.signal);
         if (!json.success || !json.data) {
           const message = typeof json.error?.message === 'string'
@@ -121,9 +140,12 @@ export const CloudIde: React.FC<CloudIdeProps> = ({ execute = executeExecutionRe
           throw new Error(message || 'Unexpected workspace response');
         }
         if (cancelled) return;
-        const files = Array.isArray(json.data.files) ? json.data.files as FileNode[] : [];
+        if (!Array.isArray(json.data.files) || !Array.isArray(json.data.tree)) {
+          throw new Error('The workspace files API returned an invalid response.');
+        }
+        const files = json.data.files as FileNode[];
         setWorkspaceEditors((prev) => updateWorkspaceEditorState(prev, workspaceId, (state) =>
-          replaceWorkspaceFiles(state, Array.isArray(json.data.tree) ? json.data.tree : [], files),
+          replaceWorkspaceFiles(state, json.data.tree, files),
         ));
         setFileLoadStates((prev) => ({ ...prev, [workspaceId]: { status: 'ready' } }));
       } catch (error) {
@@ -148,6 +170,7 @@ export const CloudIde: React.FC<CloudIdeProps> = ({ execute = executeExecutionRe
   const fileLoadState = fileLoadStates[activeWorkspaceId];
 
   const handleSelectFile = (path: string) => {
+    if (!activeWorkspaceId) return;
     setWorkspaceEditors((prev) => updateWorkspaceEditorState(
       prev,
       activeWorkspaceId,
@@ -165,7 +188,7 @@ export const CloudIde: React.FC<CloudIdeProps> = ({ execute = executeExecutionRe
   };
 
   const handleContentChange = (newContent: string) => {
-    if (!activeTabPath) return;
+    if (!activeWorkspaceId || !activeTabPath) return;
     setWorkspaceEditors((prev) => updateWorkspaceEditorState(
       prev,
       activeWorkspaceId,
@@ -173,9 +196,36 @@ export const CloudIde: React.FC<CloudIdeProps> = ({ execute = executeExecutionRe
     ));
   };
 
-  const handleSaveActiveFile = () => {
-    if (!activeTabPath) return;
-    setStatusMessage(`Not saved: ${activeTabPath} is only stored in this browser session.`);
+  const handleSaveActiveFile = async () => {
+    if (!activeWorkspaceId || !activeTabPath || fileLoadState?.status === 'loading') return;
+    const workspaceId = activeWorkspaceId;
+    const path = activeTabPath;
+    const file = findWorkspaceFile(activeEditor.fileTree, path);
+    if (!file || file.type !== 'file') {
+      setStatusMessage(`Could not save ${path}: the file is not available in the workspace tree.`);
+      return;
+    }
+    if (busyFileIds.has(file.id)) return;
+
+    const content = activeEditor.fileBuffers.get(path) || '';
+    setBusyFileIds((current) => new Set(current).add(file.id));
+    setStatusMessage(`Saving ${path}...`);
+    try {
+      await saveWorkspaceFile(file.id, workspaceId, content);
+      setWorkspaceEditors((prev) => updateWorkspaceEditorState(prev, workspaceId, (state) =>
+        markWorkspaceFileSaved(state, path, content),
+      ));
+      setStatusMessage(`Saved ${path}.`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unknown error';
+      setStatusMessage(`Could not save ${path}: ${message}`);
+    } finally {
+      setBusyFileIds((current) => {
+        const next = new Set(current);
+        next.delete(file.id);
+        return next;
+      });
+    }
   };
 
   const handleRunActiveFile = async () => {
@@ -210,45 +260,70 @@ export const CloudIde: React.FC<CloudIdeProps> = ({ execute = executeExecutionRe
     }
   };
 
-  const handleCreateFile = (name: string, isDirectory: boolean) => {
+  const handleCreateFile = async (name: string, isDirectory: boolean): Promise<boolean> => {
+    if (!activeWorkspaceId) {
+      setStatusMessage('Could not create a file: select a workspace first.');
+      return false;
+    }
+    if (fileLoadState?.status === 'loading') {
+      setStatusMessage('Wait for workspace files to finish loading before creating files.');
+      return false;
+    }
     const cleanName = name.trim();
+    if (!cleanName || cleanName.includes('/') || cleanName.includes('\\')) {
+      setStatusMessage('Could not create a file: enter a valid root-level name.');
+      return false;
+    }
     const path = `/${cleanName}`;
-    const newItem: FileTreeItem = {
-      id: `file_${Date.now()}`,
-      name: cleanName,
-      path,
-      type: isDirectory ? 'directory' : 'file',
-      ...(isDirectory ? { children: [] } : {}),
-    };
-
-    setWorkspaceEditors((prev) => updateWorkspaceEditorState(prev, activeWorkspaceId, (state) => ({
-      ...state,
-      fileTree: [...state.fileTree, newItem],
-      fileBuffers: isDirectory ? state.fileBuffers : new Map(state.fileBuffers).set(path, ''),
-      openTabs: isDirectory || state.openTabs.some((tab) => tab.path === path)
-        ? state.openTabs
-        : [...state.openTabs, { id: `${activeWorkspaceId}:${path}`, name: cleanName, path, isDirty: true }],
-      activeTabPath: isDirectory ? state.activeTabPath : path,
-    })));
-    setStatusMessage(`Created ${path} in the local editor state; it was not sent to the backend.`);
+    const workspaceId = activeWorkspaceId;
+    setStatusMessage(`Creating ${path}...`);
+    try {
+      const file = await createWorkspaceFile(workspaceId, {
+        name: cleanName,
+        path,
+        type: isDirectory ? 'directory' : 'file',
+        content: '',
+      });
+      setWorkspaceEditors((prev) => updateWorkspaceEditorState(prev, workspaceId, (state) =>
+        addWorkspaceFile(state, workspaceId, file),
+      ));
+      setStatusMessage(`Created ${path}.`);
+      return true;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unknown error';
+      setStatusMessage(`Could not create ${path}: ${message}`);
+      return false;
+    }
   };
 
-  const handleDeleteFile = (path: string) => {
-    setWorkspaceEditors((prev) => updateWorkspaceEditorState(prev, activeWorkspaceId, (state) => {
-      const openTabs = state.openTabs.filter((tab) => tab.path !== path);
-      const fileBuffers = new Map(state.fileBuffers);
-      fileBuffers.delete(path);
-      return {
-        ...state,
-        fileTree: removeFileTreeItem(state.fileTree, path),
-        fileBuffers,
-        openTabs,
-        activeTabPath: state.activeTabPath === path
-          ? (openTabs[openTabs.length - 1]?.path || '')
-          : state.activeTabPath,
-      };
-    }));
-    setStatusMessage(`Removed ${path} from the local editor state; it was not sent to the backend.`);
+  const handleDeleteFile = async (path: string) => {
+    if (!activeWorkspaceId || fileLoadState?.status === 'loading') return;
+    const workspaceId = activeWorkspaceId;
+    const file = findWorkspaceFile(activeEditor.fileTree, path);
+    if (!file) {
+      setStatusMessage(`Could not delete ${path}: the file is not available in the workspace tree.`);
+      return;
+    }
+    if (busyFileIds.has(file.id)) return;
+
+    setBusyFileIds((current) => new Set(current).add(file.id));
+    setStatusMessage(`Deleting ${path}...`);
+    try {
+      await deleteWorkspaceFile(file.id);
+      setWorkspaceEditors((prev) => updateWorkspaceEditorState(prev, workspaceId, (state) =>
+        removeWorkspaceFileState(state, path),
+      ));
+      setStatusMessage(`Deleted ${path}.`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unknown error';
+      setStatusMessage(`Could not delete ${path}: ${message}`);
+    } finally {
+      setBusyFileIds((current) => {
+        const next = new Set(current);
+        next.delete(file.id);
+        return next;
+      });
+    }
   };
 
   const handleWasmOfflineRun = async () => {
@@ -264,6 +339,21 @@ export const CloudIde: React.FC<CloudIdeProps> = ({ execute = executeExecutionRe
   const activeWorkspace = workspaces.find((w) => w.id === activeWorkspaceId) || workspaces[0];
   const activeContent = activeTabPath ? fileBuffers.get(activeTabPath) || '' : '';
   const activeLanguage = activeTabPath ? getLanguageFromPath(activeTabPath) : 'plaintext';
+  const activeFile = activeTabPath ? findWorkspaceFile(fileTree, activeTabPath) : undefined;
+  const isActiveFileBusy = Boolean(activeFile && busyFileIds.has(activeFile.id));
+  const handleSaveActiveFileRef = useRef(handleSaveActiveFile);
+  handleSaveActiveFileRef.current = handleSaveActiveFile;
+
+  useEffect(() => {
+    const handleSaveShortcut = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault();
+        void handleSaveActiveFileRef.current();
+      }
+    };
+    window.addEventListener('keydown', handleSaveShortcut);
+    return () => window.removeEventListener('keydown', handleSaveShortcut);
+  }, []);
 
   return (
     <div className="ide-layout">
@@ -276,14 +366,32 @@ export const CloudIde: React.FC<CloudIdeProps> = ({ execute = executeExecutionRe
               id="workspace-select"
               className="workspace-select"
               value={activeWorkspaceId}
+              disabled={workspaceLoadState.status === 'loading' || workspaces.length === 0}
               onChange={(e) => setActiveWorkspaceId(e.target.value)}
             >
+              {workspaces.length === 0 && (
+                <option value="">
+                  {workspaceLoadState.status === 'loading'
+                    ? 'Loading workspaces...'
+                    : workspaceLoadState.status === 'error'
+                      ? 'Workspaces unavailable'
+                      : 'No workspaces available'}
+                </option>
+              )}
               {workspaces.map((ws) => (
                 <option key={ws.id} value={ws.id}>
                   {ws.name} ({ws.runtime})
                 </option>
               ))}
             </select>
+            {workspaceLoadState.status === 'error' && (
+              <span className="workspace-load-notice" role="alert">
+                Could not load workspaces ({workspaceLoadState.message}).
+                <button type="button" onClick={() => setWorkspaceLoadAttempt((attempt) => attempt + 1)}>
+                  Retry
+                </button>
+              </span>
+            )}
           </div>
           <span className="runtime-badge">{activeWorkspace?.runtime || 'node'}</span>
         </div>
@@ -324,7 +432,7 @@ export const CloudIde: React.FC<CloudIdeProps> = ({ execute = executeExecutionRe
           <button
             className="toolbar-btn primary-btn"
             onClick={handleSaveActiveFile}
-            disabled={!activeTabPath}
+            disabled={!activeTabPath || isActiveFileBusy || fileLoadState?.status === 'loading'}
             title="Save Buffer (Ctrl+S / Cmd+S)"
             aria-label="Save active file"
           >
@@ -353,10 +461,21 @@ export const CloudIde: React.FC<CloudIdeProps> = ({ execute = executeExecutionRe
             activeFilePath={activeTabPath}
             isLoading={fileLoadState?.status === 'loading'}
             loadError={fileLoadState?.status === 'error' ? fileLoadState.message : undefined}
+            emptyMessage={activeWorkspaceId
+              ? 'No files in workspace'
+              : workspaceLoadState.status === 'loading'
+                ? 'Loading workspaces...'
+                : workspaceLoadState.status === 'empty'
+                  ? 'No workspaces available'
+                  : workspaceLoadState.status === 'error'
+                    ? 'Workspace files are unavailable.'
+                    : 'Select a workspace to view files.'}
+            disabled={!activeWorkspaceId || fileLoadState?.status === 'loading'}
+            busyFileIds={busyFileIds}
             onRetry={() => setFileLoadAttempt((attempt) => attempt + 1)}
             onSelectFile={handleSelectFile}
             onCreateFile={handleCreateFile}
-            onDeleteFile={handleDeleteFile}
+            onDeleteFile={activeWorkspaceId ? handleDeleteFile : undefined}
           />
         </aside>
 

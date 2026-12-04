@@ -15,9 +15,12 @@ interface FileTreeExplorerProps {
   activeFilePath?: string;
   isLoading?: boolean;
   loadError?: string;
+  emptyMessage?: string;
+  disabled?: boolean;
+  busyFileIds?: ReadonlySet<string>;
   onRetry?: () => void;
   onSelectFile: (path: string) => void;
-  onCreateFile: (name: string, isDirectory: boolean) => void;
+  onCreateFile: (name: string, isDirectory: boolean) => boolean | Promise<boolean>;
   onDeleteFile?: (path: string) => void;
 }
 
@@ -26,6 +29,9 @@ export const FileTreeExplorer: React.FC<FileTreeExplorerProps> = ({
   activeFilePath,
   isLoading = false,
   loadError,
+  emptyMessage = 'No files in workspace',
+  disabled = false,
+  busyFileIds = new Set(),
   onRetry,
   onSelectFile,
   onCreateFile,
@@ -35,6 +41,7 @@ export const FileTreeExplorer: React.FC<FileTreeExplorerProps> = ({
   const [isCreating, setIsCreating] = useState(false);
   const [newFileName, setNewFileName] = useState('');
   const [newIsDirectory, setNewIsDirectory] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const toggleFolder = (path: string) => {
     setCollapsedPaths((prev) => {
@@ -48,12 +55,18 @@ export const FileTreeExplorer: React.FC<FileTreeExplorerProps> = ({
     });
   };
 
-  const handleCreateSubmit = (e: React.FormEvent) => {
+  const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newFileName.trim()) return;
-    onCreateFile(newFileName.trim(), newIsDirectory);
-    setNewFileName('');
-    setIsCreating(false);
+    if (disabled || isSubmitting || !newFileName.trim()) return;
+    setIsSubmitting(true);
+    try {
+      if (await onCreateFile(newFileName.trim(), newIsDirectory)) {
+        setNewFileName('');
+        setIsCreating(false);
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const renderItem = (item: FileTreeItem) => {
@@ -99,6 +112,7 @@ export const FileTreeExplorer: React.FC<FileTreeExplorerProps> = ({
               className="tree-action-btn delete-btn"
               title="Delete File"
               aria-label={`Delete ${item.name}`}
+              disabled={disabled || busyFileIds.has(item.id)}
               onClick={(e) => {
                 e.stopPropagation();
                 if (confirm(`Delete ${item.name}?`)) {
@@ -129,6 +143,7 @@ export const FileTreeExplorer: React.FC<FileTreeExplorerProps> = ({
             className="icon-btn"
             title="New File"
             aria-label="Create file"
+            disabled={disabled || isSubmitting}
             onClick={() => {
               setIsCreating(true);
               setNewIsDirectory(false);
@@ -140,6 +155,7 @@ export const FileTreeExplorer: React.FC<FileTreeExplorerProps> = ({
             className="icon-btn"
             title="New Folder"
             aria-label="Create folder"
+            disabled={disabled || isSubmitting}
             onClick={() => {
               setIsCreating(true);
               setNewIsDirectory(true);
@@ -158,10 +174,11 @@ export const FileTreeExplorer: React.FC<FileTreeExplorerProps> = ({
             placeholder={newIsDirectory ? 'folder name...' : 'filename.ext...'}
             aria-label={newIsDirectory ? 'New folder name' : 'New file name'}
             value={newFileName}
+            disabled={disabled || isSubmitting}
             onChange={(e) => setNewFileName(e.target.value)}
             autoFocus
             onBlur={() => {
-              if (!newFileName.trim()) setIsCreating(false);
+              if (!isSubmitting && !newFileName.trim()) setIsCreating(false);
             }}
           />
         </form>
@@ -177,7 +194,7 @@ export const FileTreeExplorer: React.FC<FileTreeExplorerProps> = ({
         )}
         {items.length === 0 ? (
           <div className="empty-tree-notice" aria-live="polite">
-            {isLoading ? 'Loading workspace files…' : (loadError ? 'Workspace files are unavailable.' : 'No files in workspace')}
+            {isLoading ? 'Loading workspace files…' : (loadError ? 'Workspace files are unavailable.' : emptyMessage)}
           </div>
         ) : (
           items.map((item) => renderItem(item))

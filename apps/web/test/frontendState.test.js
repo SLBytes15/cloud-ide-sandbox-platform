@@ -3,13 +3,22 @@ import assert from 'node:assert/strict';
 import {
   createEditorModelPath,
   createWorkspaceEditorState,
+  addWorkspaceFile,
   closeWorkspaceFile,
+  findWorkspaceFile,
+  markWorkspaceFileSaved,
   openWorkspaceFile,
   removeFileTreeItem,
+  removeWorkspaceFileState,
   replaceWorkspaceFiles,
   updateWorkspaceFileContent,
   updateWorkspaceEditorState,
 } from '../src/utils/workspaceState.js';
+import {
+  createWorkspaceFile,
+  deleteWorkspaceFile,
+  saveWorkspaceFile,
+} from '../src/utils/fileApi.js';
 import {
   createTerminalSocketUrl,
   terminalConnectionTransition,
@@ -62,6 +71,38 @@ test('editor content changes update the active file buffer and mark its tab dirt
   assert.equal(updated.fileBuffers.get('/src/two.js'), 'two');
   assert.equal(updated.openTabs.find((tab) => tab.path === '/src/one.js').isDirty, true);
   assert.equal(updated.openTabs.find((tab) => tab.path === '/src/two.js').isDirty, undefined);
+});
+
+test('created files are persisted in editor state and saved snapshots preserve edits made in flight', () => {
+  const file = {
+    id: 'file-new',
+    workspaceId: 'ws-1',
+    name: 'new.js',
+    path: '/new.js',
+    type: 'file',
+    content: '',
+    createdAt: '2026-12-04T00:00:00.000Z',
+    updatedAt: '2026-12-04T00:00:00.000Z',
+  };
+  const added = addWorkspaceFile(createWorkspaceEditorState([], []), 'ws-1', file);
+  assert.equal(findWorkspaceFile(added.fileTree, '/new.js').id, 'file-new');
+  assert.equal(added.activeTabPath, '/new.js');
+  assert.equal(added.openTabs[0].isDirty, undefined);
+
+  const requestSnapshot = updateWorkspaceFileContent(added, '/new.js', 'saved draft');
+  const latestEdit = updateWorkspaceFileContent(requestSnapshot, '/new.js', 'newer edit');
+  const saved = markWorkspaceFileSaved(latestEdit, '/new.js', 'saved draft');
+  assert.equal(saved.fileBuffers.get('/new.js'), 'newer edit');
+  assert.equal(saved.savedBuffers.get('/new.js'), 'saved draft');
+  assert.equal(saved.openTabs[0].isDirty, true);
+
+  const reverted = updateWorkspaceFileContent(saved, '/new.js', 'saved draft');
+  assert.equal(reverted.openTabs[0].isDirty, false);
+
+  const removed = removeWorkspaceFileState(reverted, '/new.js');
+  assert.equal(removed.activeTabPath, '');
+  assert.equal(removed.fileBuffers.has('/new.js'), false);
+  assert.equal(removed.savedBuffers.has('/new.js'), false);
 });
 
 test('workspace buffers and tabs remain isolated for identical paths', () => {
@@ -400,4 +441,72 @@ test('execution success and failure results retain the supplied status and outpu
   assert.equal(failed.status, 'failed');
   assert.equal(failed.result.error, 'SyntaxError');
   assert.equal(failed.result.exitCode, 1);
+});
+
+test('file API uses the implemented workspace create and file update/delete routes', async () => {
+  const file = {
+    id: 'file-1',
+    workspaceId: 'workspace one',
+    name: 'new.js',
+    path: '/new.js',
+    type: 'file',
+    content: 'console.log(42)',
+    createdAt: '2026-12-04T00:00:00.000Z',
+    updatedAt: '2026-12-04T00:00:00.000Z',
+  };
+  const calls = [];
+  const fetcher = async (url, options) => {
+    calls.push({ url, options });
+    if (options.method === 'POST') {
+      return { ok: true, status: 201, json: async () => ({ success: true, data: file }) };
+    }
+    if (options.method === 'PUT') {
+      return { ok: true, status: 200, json: async () => ({ success: true, data: file }) };
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ success: true, data: { deleted: true, id: 'file-1' } }),
+    };
+  };
+
+  const created = await createWorkspaceFile('workspace one', {
+    name: 'new.js', path: '/new.js', type: 'file', content: 'console.log(42)',
+  }, fetcher);
+  const saved = await saveWorkspaceFile('file-1', 'workspace one', 'console.log(42)', fetcher);
+  await deleteWorkspaceFile('file-1', fetcher);
+
+  assert.equal(created.id, 'file-1');
+  assert.equal(saved.content, 'console.log(42)');
+  assert.deepEqual(calls.map(({ url, options }) => [url, options.method]), [
+    ['/api/v1/workspaces/workspace%20one/files', 'POST'],
+    ['/api/v1/files/file-1', 'PUT'],
+    ['/api/v1/files/file-1', 'DELETE'],
+  ]);
+  assert.deepEqual(JSON.parse(calls[0].options.body), {
+    name: 'new.js', path: '/new.js', type: 'file', content: 'console.log(42)',
+  });
+  assert.deepEqual(JSON.parse(calls[1].options.body), { content: 'console.log(42)' });
+});
+
+test('file API displays backend and connection failures without reporting success', async () => {
+  await assert.rejects(
+    createWorkspaceFile('ws-1', {
+      name: 'new.js', path: '/new.js', type: 'file', content: '',
+    }, async () => ({
+      ok: false,
+      status: 503,
+      json: async () => ({
+        success: false,
+        error: { code: 'DATABASE_UNAVAILABLE', message: 'File storage is unavailable' },
+      }),
+    })),
+    { message: 'File storage is unavailable' },
+  );
+  await assert.rejects(
+    saveWorkspaceFile('file-1', 'ws-1', '', async () => {
+      throw new TypeError('fetch failed');
+    }),
+    { message: 'File request failed. Check your connection and try again.' },
+  );
 });

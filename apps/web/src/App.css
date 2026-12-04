@@ -114,6 +114,26 @@
   font-size: 0.85rem;
 }
 
+.workspace-load-notice {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+  color: #ff7b72;
+  font-size: 0.72rem;
+  overflow-wrap: anywhere;
+}
+
+.workspace-load-notice button {
+  flex: 0 0 auto;
+  padding: 0.15rem 0.4rem;
+  border: 1px solid #f8514966;
+  border-radius: 4px;
+  background: #21262d;
+  color: inherit;
+  cursor: pointer;
+}
+
 .runtime-badge {
   font-size: 0.7rem;
   text-transform: uppercase;
