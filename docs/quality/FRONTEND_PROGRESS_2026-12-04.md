@@ -73,4 +73,4 @@ Browser verification used the local Vite app and API. The execution success/empt
 - Rename is not implemented. File creation currently targets the workspace root.
 - No frontend lint script is configured.
 
-No commit was created. The IDE branch remains `swathi`, fast-forwarded to `21bea7b` before these uncommitted changes.
+The IDE branch was fast-forwarded to `21bea7b` before implementation. Final changes were committed as `a2c93cb` (`fix(frontend): persist IDE file operations`) and pushed to `origin/swathi`.
