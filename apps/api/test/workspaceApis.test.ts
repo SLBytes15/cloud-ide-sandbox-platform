@@ -156,6 +156,33 @@ describe('Workspace, File & Execution REST API Integration (In-Memory Fallback S
     assert.equal(notFoundBody.error.code, 'NOT_FOUND');
   });
 
+  it('should accept >100KB execution code payloads within 1MB JSON limit and reject >1MB payloads with 413', async () => {
+    await ensureServerStarted();
+
+    // 150KB valid JS comment payload (> default 100kb limit, <= MAX_CODE_LENGTH=500k & 1mb limit)
+    const largeCode = `// ${'a'.repeat(150_000)}\nconsole.log(1);`;
+    const acceptedRes = await fetch(`${baseUrl}/api/v1/workspaces/ws_large_payload/execute`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: largeCode, runtime: 'node' }),
+    });
+    assert.equal(acceptedRes.status, 503);
+    const acceptedJson: any = await acceptedRes.json();
+    assert.equal(acceptedJson.error.code, 'RUNTIME_UNAVAILABLE');
+
+    // >1.1MB payload exceeds Express JSON limit -> 413 PAYLOAD_TOO_LARGE
+    const oversizedBody = JSON.stringify({ code: 'b'.repeat(1_200_000), runtime: 'node' });
+    const tooLargeRes = await fetch(`${baseUrl}/api/v1/workspaces/ws_large_payload/execute`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: oversizedBody,
+    });
+    assert.equal(tooLargeRes.status, 413);
+    const tooLargeJson: any = await tooLargeRes.json();
+    assert.equal(tooLargeJson.success, false);
+    assert.equal(tooLargeJson.error.code, 'PAYLOAD_TOO_LARGE');
+  });
+
   it('should correctly build hierarchical file tree from flat array', () => {
     const flatFiles = [
       { id: '1', name: 'src', path: '/src', type: 'directory' as const, parentId: null },

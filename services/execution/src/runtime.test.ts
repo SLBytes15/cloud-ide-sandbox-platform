@@ -54,6 +54,20 @@ test('job manager creates unique pending jobs and records state transitions', ()
   assert.equal(manager.transition(job.id, 'running').status, 'running');
 });
 
+test('job manager rejects duplicate IDs and invalid state transitions', () => {
+  const manager = new ExecutionJobManager(() => 'job-fixed');
+  const job = manager.create({ workspaceId: 'ws-1', command: 'echo hello' });
+
+  assert.throws(() => manager.create({ workspaceId: 'ws-2' }), /ID already exists/);
+  assert.throws(() => manager.transition(job.id, 'completed'), /Invalid execution job transition/);
+  manager.transition(job.id, 'running', { id: 'forged-id', status: 'completed' });
+  assert.equal(manager.get(job.id)?.id, job.id);
+  assert.equal(manager.get(job.id)?.status, 'running');
+  manager.transition(job.id, 'completed');
+  assert.throws(() => manager.transition(job.id, 'failed'), /Invalid execution job transition/);
+  assert.equal(manager.get(job.id)?.status, 'completed');
+});
+
 test('fake-adapter success captures stdout, stderr, exit code, and cleanup', async () => {
   const adapter = new FakeRuntimeAdapter({
     exitCode: 0,
@@ -150,6 +164,28 @@ test('fake-adapter cleanup failure is recorded without throwing to the caller', 
   assert.doesNotMatch(job.error ?? '', /cleanup failed/);
 });
 
+test('fake-adapter cleanup that never settles fails the job instead of leaving it running', async () => {
+  const adapter: RuntimeAdapter = {
+    async isAvailable() {
+      return true;
+    },
+    async run() {
+      return { exitCode: 0, stdout: '', stderr: '' };
+    },
+    async cleanup() {
+      return new Promise<void>(() => {});
+    }
+  };
+  const manager = new ExecutionJobManager(() => 'job-cleanup-timeout');
+  const runtime = new ExecutionRuntime(adapter, manager, { timeoutMs: 5 });
+
+  const job = await runtime.execute({ workspaceId: 'ws-1', command: 'echo hello' });
+
+  assert.equal(job.status, 'failed');
+  assert.equal(job.error, 'Cleanup failed');
+  assert.ok(job.completedAt);
+});
+
 test('fake-adapter timeout aborts and cleans up', async () => {
   class TimeoutFakeAdapter implements RuntimeAdapter {
     cleanedUp = false;
@@ -215,6 +251,28 @@ test('missing or unavailable runtime is rejected before job creation or executio
   assert.equal(manager.get('job-unavailable'), undefined);
   assert.equal(runCount, 0);
   assert.equal(cleanupCount, 0);
+});
+
+test('invalid request is rejected before runtime availability checks', async () => {
+  let availabilityChecks = 0;
+  const adapter: RuntimeAdapter = {
+    async isAvailable() {
+      availabilityChecks++;
+      return false;
+    },
+    async run() {
+      throw new Error('must not run');
+    },
+    async cleanup() {}
+  };
+  const manager = new ExecutionJobManager();
+  const runtime = new ExecutionRuntime(adapter, manager);
+
+  await assert.rejects(
+    runtime.execute({ workspaceId: '', command: 'must not run' }),
+    ExecutionValidationError
+  );
+  assert.equal(availabilityChecks, 0);
 });
 
 test('incomplete runtime adapters are rejected before creating a job or running code', async () => {

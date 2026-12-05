@@ -166,9 +166,14 @@ export async function createWorkspace(req: Request, res: Response, next: NextFun
       isPublic: isPublic ?? false,
     });
 
-    // Seed default template files for runtime
+    // Seed default template files for runtime; roll back workspace on partial write failure
     const defaultFiles = getDefaultTemplateFiles(workspace._id.toString(), runtime);
-    await FileModel.insertMany(defaultFiles);
+    try {
+      await FileModel.insertMany(defaultFiles);
+    } catch (seedErr) {
+      await Workspace.findByIdAndDelete(workspace._id).catch(() => {});
+      throw seedErr;
+    }
 
     const summary: WorkspaceSummary = {
       id: workspace._id.toString(),

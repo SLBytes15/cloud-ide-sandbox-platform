@@ -6,6 +6,7 @@ import {
   inMemoryFiles,
   deleteFallbackFilesByWorkspace,
   updateFileContent,
+  escapeRegExp,
 } from '../src/controllers/file.controller.js';
 import {
   createWorkspace,
@@ -280,5 +281,29 @@ describe('Backend Hardening, Error Resilience & Data Integrity (Week 1–4 Verif
 
     // Cleanup
     deleteFallbackFilesByWorkspace(testWsId);
+  });
+
+  it('should format 413 PayloadTooLargeError as 413 PAYLOAD_TOO_LARGE without stack trace', () => {
+    const { req, res, next } = createMockExpress();
+    const largeErr: any = new Error('request entity too large');
+    largeErr.status = 413;
+    largeErr.statusCode = 413;
+    largeErr.type = 'entity.too.large';
+
+    errorHandler(largeErr, req, res, next);
+
+    assert.equal(res.statusCode, 413);
+    assert.equal(res.body.success, false);
+    assert.equal(res.body.error.code, 'PAYLOAD_TOO_LARGE');
+    assert.equal(res.body.error.message, 'Request payload exceeds maximum allowed size');
+  });
+
+  it('should safely escape regex metacharacters in directory paths before building RegExp queries', () => {
+    const weirdDir = '/v1.0/[src]+(bak)$^?';
+    const regex = new RegExp(`^${escapeRegExp(weirdDir)}/`);
+
+    assert.equal(regex.test('/v1.0/[src]+(bak)$^?/index.ts'), true);
+    assert.equal(regex.test('/v1X0/[src]+(bak)$^?/index.ts'), false);
+    assert.equal(regex.test('/other/index.ts'), false);
   });
 });

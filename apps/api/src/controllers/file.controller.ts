@@ -9,6 +9,10 @@ import type { FileNode, FileTreeItem } from '@cloud-ide/shared';
 // In-memory fallback cache for files
 export const inMemoryFiles = new Map<string, FileNode[]>();
 
+export function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 export function deleteFallbackFilesByWorkspace(workspaceId?: string | null): boolean {
   if (!workspaceId || typeof workspaceId !== 'string') {
     return false;
@@ -310,7 +314,7 @@ export async function deleteFile(req: Request, res: Response, next: NextFunction
     if (target.type === 'directory') {
       await FileModel.deleteMany({
         workspaceId: target.workspaceId,
-        path: new RegExp(`^${target.path}/`),
+        path: new RegExp(`^${escapeRegExp(target.path)}/`),
       });
     }
 
