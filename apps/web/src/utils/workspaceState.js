@@ -57,7 +57,12 @@ export function openWorkspaceFile(state, workspaceId, path) {
   };
 }
 
-export function closeWorkspaceFile(state, path) {
+export function closeWorkspaceFile(state, path, confirmDirtyClose = () => true) {
+  const closingTab = state.openTabs.find((tab) => tab.path === path);
+  if (closingTab?.isDirty && !confirmDirtyClose(path)) {
+    return state;
+  }
+
   const openTabs = state.openTabs.filter((tab) => tab.path !== path);
   return {
     ...state,

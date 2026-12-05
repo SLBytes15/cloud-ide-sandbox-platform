@@ -466,6 +466,16 @@
   width: 100%;
 }
 
+.monaco-loading-state {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: #1e1e1e;
+  color: #8b949e;
+  font-size: 0.85rem;
+}
+
 .monaco-empty-state {
   height: 100%;
   display: flex;

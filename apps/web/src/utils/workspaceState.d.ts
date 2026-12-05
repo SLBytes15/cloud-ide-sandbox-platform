@@ -33,7 +33,11 @@ export function openWorkspaceFile(
   workspaceId: string,
   path: string,
 ): WorkspaceEditorState;
-export function closeWorkspaceFile(state: WorkspaceEditorState, path: string): WorkspaceEditorState;
+export function closeWorkspaceFile(
+  state: WorkspaceEditorState,
+  path: string,
+  confirmDirtyClose?: (path: string) => boolean,
+): WorkspaceEditorState;
 export function updateWorkspaceFileContent(
   state: WorkspaceEditorState,
   path: string,

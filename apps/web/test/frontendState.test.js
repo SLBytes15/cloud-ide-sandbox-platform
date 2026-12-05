@@ -57,6 +57,26 @@ test('opening, switching, and closing file tabs preserves each file buffer', () 
   assert.equal(closed.fileBuffers.get('/src/two.js'), 'two');
 });
 
+test('closing a dirty tab requires confirmation and can be cancelled', () => {
+  const initial = createWorkspaceEditorState([], [
+    { path: '/src/one.js', content: 'edited' },
+  ], [
+    { id: 'one', name: 'one.js', path: '/src/one.js', isDirty: true },
+  ], '/src/one.js');
+
+  let confirmedPath = '';
+  const cancelled = closeWorkspaceFile(initial, '/src/one.js', (path) => {
+    confirmedPath = path;
+    return false;
+  });
+  assert.equal(cancelled, initial);
+  assert.equal(confirmedPath, '/src/one.js');
+
+  const confirmed = closeWorkspaceFile(initial, '/src/one.js', () => true);
+  assert.deepEqual(confirmed.openTabs, []);
+  assert.equal(confirmed.activeTabPath, '');
+});
+
 test('editor content changes update the active file buffer and mark its tab dirty', () => {
   const initial = createWorkspaceEditorState([], [
     { path: '/src/one.js', content: 'one' },

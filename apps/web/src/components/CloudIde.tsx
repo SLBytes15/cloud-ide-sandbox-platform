@@ -183,7 +183,11 @@ export const CloudIde: React.FC<CloudIdeProps> = ({ execute = executeExecutionRe
     setWorkspaceEditors((prev) => updateWorkspaceEditorState(
       prev,
       activeWorkspaceId,
-      (state) => closeWorkspaceFile(state, path),
+      (state) => closeWorkspaceFile(
+        state,
+        path,
+        (dirtyPath) => window.confirm(`Discard unsaved changes to ${dirtyPath}?`),
+      ),
     ));
   };
 
@@ -510,11 +514,12 @@ export const CloudIde: React.FC<CloudIdeProps> = ({ execute = executeExecutionRe
           )}
 
           {/* Docked Interactive Terminal */}
-          <TerminalView
-            workspaceId={activeWorkspace?.id || 'ws_default'}
-            isMinimized={!showTerminal}
-            onToggleMinimize={() => setShowTerminal((prev) => !prev)}
-          />
+          {showTerminal && (
+            <TerminalView
+              workspaceId={activeWorkspace?.id || 'ws_default'}
+              onToggleMinimize={() => setShowTerminal(false)}
+            />
+          )}
         </main>
       </div>
 
