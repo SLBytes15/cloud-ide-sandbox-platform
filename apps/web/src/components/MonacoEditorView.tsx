@@ -40,6 +40,11 @@ export const MonacoEditorView: React.FC<MonacoEditorViewProps> = ({
         path={createEditorModelPath(workspaceId, filePath)}
         language={language}
         value={content}
+        loading={
+          <div className="monaco-loading-state" role="status" aria-live="polite">
+            Loading editor…
+          </div>
+        }
         onChange={(val) => onChangeContent(val || '')}
         options={{
           minimap: { enabled: true, side: 'right' },
