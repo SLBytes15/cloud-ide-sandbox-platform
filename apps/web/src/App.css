@@ -679,6 +679,14 @@
   font: inherit;
 }
 
+.terminal-demo-notice {
+  margin: 0;
+  padding: 0.25rem 0.75rem;
+  border-bottom: 1px solid #21262d;
+  color: #e3b341;
+  font-size: 0.68rem;
+}
+
 .terminal-status-pill {
   font-size: 0.65rem;
   padding: 0.1rem 0.35rem;

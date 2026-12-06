@@ -100,7 +100,7 @@ export const ExecutionPanel: React.FC<ExecutionPanelProps> = ({
       ) : null}
 
       <p className="execution-runtime-note">
-        The current backend execution path is not confirmed as container-isolated. Do not run untrusted code.
+        The backend currently has no verified container execution adapter; code execution is unavailable.
       </p>
     </section>
   );

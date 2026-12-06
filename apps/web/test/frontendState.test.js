@@ -361,12 +361,12 @@ test('execution API surfaces backend unavailable errors without fabricating a re
         success: false,
         error: {
           code: 'RUNTIME_UNAVAILABLE',
-          message: 'Isolated code execution is unavailable',
+          message: 'Isolated code execution is unavailable: no verified container execution adapter is configured',
         },
         timestamp: '2026-11-30T00:00:00.000Z',
       }),
     })),
-    { message: 'Isolated code execution is unavailable' },
+    { message: 'Isolated code execution is unavailable: no verified container execution adapter is configured' },
   );
 });
 
