@@ -271,6 +271,34 @@ test('missing or unavailable runtime is rejected before job creation or executio
   assert.equal(cleanupCount, 0);
 });
 
+test('runtime rejects truthy non-boolean availability responses before job creation', async () => {
+  let runCount = 0;
+  let idCount = 0;
+  const adapter: RuntimeAdapter = {
+    async isAvailable() {
+      return false;
+    },
+    async run() {
+      runCount++;
+      return { exitCode: 0, stdout: '', stderr: '' };
+    },
+    async cleanup() {}
+  };
+  Object.defineProperty(adapter, 'isAvailable', { value: async () => 'available' });
+  const manager = new ExecutionJobManager(() => {
+    idCount++;
+    return `job-${idCount}`;
+  });
+
+  await assert.rejects(
+    new ExecutionRuntime(adapter, manager).execute({ workspaceId: 'ws-1', command: 'must not run' }),
+    { code: 'RUNTIME_UNAVAILABLE', statusCode: 503 }
+  );
+
+  assert.equal(idCount, 0);
+  assert.equal(runCount, 0);
+});
+
 test('invalid request is rejected before runtime availability checks', async () => {
   let availabilityChecks = 0;
   const adapter: RuntimeAdapter = {

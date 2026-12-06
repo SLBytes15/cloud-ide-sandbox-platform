@@ -48,4 +48,10 @@ The Node test suite uses explicit fake adapters and mock managers:
 - mock lifecycle duplicate-start behavior;
 - a tripwire test that the execution runner rejects requests without invoking Node.js host process APIs.
 
-These tests verify orchestration and mock behavior only. The host-process tripwire checks that the current denied runner path does not call the monitored APIs; it is not evidence of container execution. The tests are **not Docker integration tests** and do not demonstrate sandbox security.
+### What the tests establish
+
+- **Unit-tested orchestration:** request/config validation, availability preflight, job state transitions, timeout abort signaling, output handling, and bounded cleanup using fake `RuntimeAdapter` implementations.
+- **Mocked lifecycle behavior:** `MockContainerLifecycleManager` state changes and cleanup, plus assertions about the requested Docker host-configuration object. These checks do not start a container or prove that a runtime enforces the requested settings.
+- **Host-process fallback rejection:** a tripwire test confirms the currently unconfigured API runner rejects execution without invoking the monitored Node.js child-process APIs. It does not prove that every possible host execution mechanism is absent.
+
+The test suite does not exercise process signal delivery to `LifecycleService`, a live container lifecycle, submitted-code execution inside a real container, container isolation, or resource enforcement. Real container execution and isolation remain unverified; tests with fakes or mocks are not Docker integration tests and do not establish sandbox security.
