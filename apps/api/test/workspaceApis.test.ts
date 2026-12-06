@@ -102,7 +102,7 @@ describe('Workspace, File & Execution REST API Integration (In-Memory Fallback S
     assert.equal(traversalJson.success, false);
     assert.equal(traversalJson.error.code, 'BAD_REQUEST');
 
-    // 6. Update file content and retrieve updated content
+    // 6. Update file content, fetch by ID, and delete single file (verifying 404 after delete)
     const updateRes = await fetch(`${baseUrl}/api/v1/files/${fileId}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -111,6 +111,55 @@ describe('Workspace, File & Execution REST API Integration (In-Memory Fallback S
     assert.equal(updateRes.status, 200);
     const updateJson: any = await updateRes.json();
     assert.equal(updateJson.data.content, 'package main\nfunc Help() {}\n');
+
+    const getFileRes = await fetch(`${baseUrl}/api/v1/files/${fileId}`);
+    assert.equal(getFileRes.status, 200);
+    const getFileJson: any = await getFileRes.json();
+    assert.equal(getFileJson.data.id, fileId);
+    assert.equal(getFileJson.data.content, 'package main\nfunc Help() {}\n');
+
+    // Create directory and verify PUT content rejection (400 BAD_REQUEST)
+    const createDirRes = await fetch(`${baseUrl}/api/v1/workspaces/${wsId}/files`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'sub', path: '/sub', type: 'directory' }),
+    });
+    assert.equal(createDirRes.status, 201);
+    const dirId = ((await createDirRes.json()) as any).data.id;
+
+    const dirWriteRes = await fetch(`${baseUrl}/api/v1/files/${dirId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'cannot write to dir' }),
+    });
+    assert.equal(dirWriteRes.status, 400);
+    assert.equal(((await dirWriteRes.json()) as any).error.code, 'BAD_REQUEST');
+
+    const delFileRes = await fetch(`${baseUrl}/api/v1/files/${fileId}`, { method: 'DELETE' });
+    assert.equal(delFileRes.status, 200);
+    const delFileJson: any = await delFileRes.json();
+    assert.equal(delFileJson.data.deleted, true);
+    assert.equal(delFileJson.data.id, fileId);
+
+    const missingFileRes = await fetch(`${baseUrl}/api/v1/files/${fileId}`);
+    assert.equal(missingFileRes.status, 404);
+    assert.equal(((await missingFileRes.json()) as any).error.code, 'NOT_FOUND');
+
+    // Invalid file creation payloads -> 400 BAD_REQUEST
+    for (const invalidFilePayload of [
+      { name: 'bad', path: '/bad', type: 'symlink' },
+      { name: 'bad', path: '/bad', content: 1234 },
+      { name: 'bad/name', path: '/bad/name', content: '' },
+      { name: '..', path: '/dotdot', content: '' },
+    ]) {
+      const badFileRes = await fetch(`${baseUrl}/api/v1/workspaces/${wsId}/files`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(invalidFilePayload),
+      });
+      assert.equal(badFileRes.status, 400);
+      assert.equal(((await badFileRes.json()) as any).error.code, 'BAD_REQUEST');
+    }
 
     // 7. Execute code endpoint fails closed (503 RUNTIME_UNAVAILABLE) with standard error envelope
     const execRes = await fetch(`${baseUrl}/api/v1/workspaces/${wsId}/execute`, {
@@ -134,6 +183,10 @@ describe('Workspace, File & Execution REST API Integration (In-Memory Fallback S
     const missingWsJson: any = await missingWsRes.json();
     assert.equal(missingWsJson.success, false);
     assert.equal(missingWsJson.error.code, 'NOT_FOUND');
+
+    const delMissingWsRes = await fetch(`${baseUrl}/api/v1/workspaces/${wsId}`, { method: 'DELETE' });
+    assert.equal(delMissingWsRes.status, 404);
+    assert.equal(((await delMissingWsRes.json()) as any).error.code, 'NOT_FOUND');
   });
 
   it('should format malformed JSON and unknown endpoints safely via HTTP middleware', async () => {

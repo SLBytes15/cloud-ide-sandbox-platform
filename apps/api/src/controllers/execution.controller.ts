@@ -128,10 +128,18 @@ export function createExecuteHandler(runner: RunnerLike = scriptRunner) {
           ? result.durationMs
           : Math.max(0, completedAt.getTime() - startTime);
 
+        const allowedStatuses = ['completed', 'failed', 'timeout'] as const;
+        const normalizedStatus = allowedStatuses.includes(result.status as any)
+          ? (result.status as 'completed' | 'failed' | 'timeout')
+          : 'failed';
+
         const normalizedResult = {
           ...result,
+          jobId: typeof result.jobId === 'string' && result.jobId.trim() ? result.jobId : `job_${Date.now()}`,
           workspaceId: result.workspaceId || validated.workspaceId,
+          status: normalizedStatus,
           output: typeof result.output === 'string' ? result.output : '',
+          error: typeof result.error === 'string' ? result.error : undefined,
           exitCode: typeof result.exitCode === 'number' && Number.isInteger(result.exitCode)
             ? result.exitCode
             : null,

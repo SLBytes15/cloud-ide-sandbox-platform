@@ -318,10 +318,11 @@ describe('Execution Job API Foundation & Input Validation (Task 1.D)', () => {
     const sparseRunner = createExecuteHandler({
       async execute(opts) {
         return {
-          jobId: 'job_sparse',
+          jobId: '   ',
           workspaceId: opts.workspaceId,
-          status: 'timeout',
+          status: 'bogus_status' as any,
           output: undefined as any,
+          error: null as any,
           exitCode: undefined as any,
           durationMs: -5,
         };
@@ -331,7 +332,10 @@ describe('Execution Job API Foundation & Input Validation (Task 1.D)', () => {
     await sparseRunner(ctx.req, ctx.res, ctx.next);
     assert.equal(ctx.getNextErr(), null);
     assert.equal(ctx.res.statusCode, 200);
+    assert.ok(typeof ctx.res.body.data.jobId === 'string' && ctx.res.body.data.jobId.trim().length > 0);
+    assert.equal(ctx.res.body.data.status, 'failed');
     assert.equal(ctx.res.body.data.output, '');
+    assert.equal(ctx.res.body.data.error, undefined);
     assert.equal(ctx.res.body.data.exitCode, null);
     assert.ok(ctx.res.body.data.durationMs >= 0);
   });
