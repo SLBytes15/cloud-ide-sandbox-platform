@@ -194,7 +194,8 @@ export async function createWorkspace(req: Request, res: Response, next: NextFun
 
 export async function getWorkspaceById(req: Request, res: Response, next: NextFunction) {
   try {
-    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const rawId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const id = typeof rawId === 'string' ? rawId.trim() : '';
     if (!id) {
       throw new BadRequestError('Workspace ID is required');
     }
@@ -231,7 +232,8 @@ export async function getWorkspaceById(req: Request, res: Response, next: NextFu
 
 export async function deleteWorkspace(req: Request, res: Response, next: NextFunction) {
   try {
-    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const rawId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const id = typeof rawId === 'string' ? rawId.trim() : '';
     if (!id) {
       throw new BadRequestError('Workspace ID is required');
     }

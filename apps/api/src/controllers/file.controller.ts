@@ -13,6 +13,11 @@ export function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+function extractParam(value: unknown): string {
+  const raw = Array.isArray(value) ? value[0] : value;
+  return typeof raw === 'string' ? raw.trim() : '';
+}
+
 export function deleteFallbackFilesByWorkspace(workspaceId?: string | null): boolean {
   if (!workspaceId || typeof workspaceId !== 'string') {
     return false;
@@ -70,7 +75,7 @@ export function buildFileTree(files: Array<{ id: string; name: string; path: str
 
 export async function getWorkspaceFiles(req: Request, res: Response, next: NextFunction) {
   try {
-    const workspaceId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const workspaceId = extractParam(req.params.id);
     if (!workspaceId) {
       throw new BadRequestError('Workspace ID is required');
     }
@@ -104,7 +109,7 @@ export async function getWorkspaceFiles(req: Request, res: Response, next: NextF
 
 export async function createFile(req: Request, res: Response, next: NextFunction) {
   try {
-    const workspaceId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const workspaceId = extractParam(req.params.id);
     if (!workspaceId) throw new BadRequestError('Workspace ID is required');
 
     if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
@@ -113,10 +118,24 @@ export async function createFile(req: Request, res: Response, next: NextFunction
 
     const { name, path, type = 'file', parentId = null, content = '' } = req.body;
 
-    if (!name || typeof name !== 'string' || !name.trim() || name.includes('\0')) {
-      throw new BadRequestError('File name is required and must be a valid string');
+    const cleanName = typeof name === 'string' ? name.trim() : '';
+    if (
+      !cleanName ||
+      name.includes('\0') ||
+      cleanName.includes('/') ||
+      cleanName.includes('\\') ||
+      cleanName === '.' ||
+      cleanName === '..'
+    ) {
+      throw new BadRequestError('File name is required and must be a valid single path segment');
     }
     if (!path || typeof path !== 'string') throw new BadRequestError('File path is required');
+    if (type !== 'file' && type !== 'directory') {
+      throw new BadRequestError('Field "type" must be either "file" or "directory"');
+    }
+    if (typeof content !== 'string') {
+      throw new BadRequestError('Field "content" must be a string');
+    }
 
     const pathValidation = normalizeAndValidatePath(path);
     if (!pathValidation.valid) {
@@ -124,7 +143,7 @@ export async function createFile(req: Request, res: Response, next: NextFunction
     }
 
     const cleanPath = pathValidation.path;
-    const cleanContent = typeof content === 'string' ? content : '';
+    const cleanContent = type === 'directory' ? '' : content;
     const size = Buffer.byteLength(cleanContent, 'utf8');
 
     if (!isDatabaseConnected()) {
@@ -189,7 +208,7 @@ export async function createFile(req: Request, res: Response, next: NextFunction
 
 export async function getFileById(req: Request, res: Response, next: NextFunction) {
   try {
-    const fileId = Array.isArray(req.params.fileId) ? req.params.fileId[0] : req.params.fileId;
+    const fileId = extractParam(req.params.fileId);
     if (!fileId) throw new BadRequestError('File ID is required');
 
     if (!isDatabaseConnected()) {
@@ -226,7 +245,7 @@ export async function getFileById(req: Request, res: Response, next: NextFunctio
 
 export async function updateFileContent(req: Request, res: Response, next: NextFunction) {
   try {
-    const fileId = Array.isArray(req.params.fileId) ? req.params.fileId[0] : req.params.fileId;
+    const fileId = extractParam(req.params.fileId);
     if (!fileId) throw new BadRequestError('File ID is required');
 
     if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
@@ -287,7 +306,7 @@ export async function updateFileContent(req: Request, res: Response, next: NextF
 
 export async function deleteFile(req: Request, res: Response, next: NextFunction) {
   try {
-    const fileId = Array.isArray(req.params.fileId) ? req.params.fileId[0] : req.params.fileId;
+    const fileId = extractParam(req.params.fileId);
     if (!fileId) throw new BadRequestError('File ID is required');
 
     if (!isDatabaseConnected()) {
