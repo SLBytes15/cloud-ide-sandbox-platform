@@ -203,10 +203,12 @@ export class ExecutionRuntime {
           durationMs
         });
       }
-      return this.jobs.transition(job.id, 'completed', {
+      const succeeded = result.exitCode === 0;
+      return this.jobs.transition(job.id, succeeded ? 'completed' : 'failed', {
         exitCode: result.exitCode,
         stdout: stdoutValue,
         stderr: stderrValue,
+        ...(!succeeded ? { error: 'Execution exited with a non-zero status' } : {}),
         durationMs
       });
     } catch (error) {

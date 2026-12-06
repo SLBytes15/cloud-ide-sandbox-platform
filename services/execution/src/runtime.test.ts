@@ -85,6 +85,24 @@ test('fake-adapter success captures stdout, stderr, exit code, and cleanup', asy
   assert.deepEqual(adapter.cleanedUp, ['job-success']);
 });
 
+test('fake-adapter non-zero exit records failure and still cleans up', async () => {
+  const adapter = new FakeRuntimeAdapter({
+    exitCode: 1,
+    stdout: '',
+    stderr: 'command failed'
+  });
+  const manager = new ExecutionJobManager(() => 'job-non-zero-exit');
+  const runtime = new ExecutionRuntime(adapter, manager);
+
+  const job = await runtime.execute({ workspaceId: 'ws-1', command: 'fail' });
+
+  assert.equal(job.status, 'failed');
+  assert.equal(job.exitCode, 1);
+  assert.equal(job.stderr, 'command failed');
+  assert.equal(job.error, 'Execution exited with a non-zero status');
+  assert.deepEqual(adapter.cleanedUp, ['job-non-zero-exit']);
+});
+
 test('fake-adapter failure records status and cleans up', async () => {
   let initialized = false;
   let cleanupCount = 0;

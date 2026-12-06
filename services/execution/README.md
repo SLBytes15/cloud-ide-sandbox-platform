@@ -26,6 +26,9 @@ The package contains testable runtime orchestration and a Docker Engine containe
 - bounded stdout/stderr capture;
 - cleanup invocation after success and failure.
 
+An adapter result with a non-zero exit code is recorded as a failed job, while
+its exit code and bounded output remain available for diagnosis.
+
 The orchestration runtime rejects missing, unhealthy, or incomplete adapters before creating a job or invoking execution. It also rejects invalid timeout/output-limit configuration. Adapter execution and cleanup errors are returned as generic job errors rather than exposing internal process details. The API's script runner intentionally refuses to execute code until a verified isolated container execution adapter is configured. It must not fall back to spawning user code as a child process on the API host. The lifecycle manager also fails closed when Docker Engine is unavailable; the mock manager is for tests and is not reported as a live runtime.
 
 Request validation runs before runtime availability checks. Cleanup is bounded by the configured timeout; a cleanup error or timeout is recorded as a failed job rather than leaving it in `running`.
@@ -37,6 +40,7 @@ The Docker adapter configures memory, CPU, PID, read-only-root-filesystem, tmpfs
 The Node test suite uses explicit fake adapters and mock managers:
 
 - fake-adapter success;
+- fake-adapter non-zero exit reported as failed;
 - fake-adapter failure;
 - fake-adapter timeout and abort;
 - fake-adapter health preflight, incomplete adapters, invalid configuration, sanitized failures, and late or duplicate completion;
