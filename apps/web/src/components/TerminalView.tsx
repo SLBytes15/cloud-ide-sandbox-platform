@@ -226,6 +226,11 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
         </div>
       </div>
 
+      {!isMinimized && (
+        <p className="terminal-demo-notice" role="note">
+          Demo terminal: the backend returns simulated responses. Commands are not executed.
+        </p>
+      )}
       <div
         className="terminal-dock-body"
         ref={terminalRef}

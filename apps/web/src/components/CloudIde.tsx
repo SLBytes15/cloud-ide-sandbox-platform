@@ -535,7 +535,7 @@ export const CloudIde: React.FC<CloudIdeProps> = ({ execute = executeExecutionRe
         </div>
         <div className="statusbar-right">
           <span className="status-item">Zaalima Cloud IDE v0.1.0</span>
-          <span className="status-item">Execution: API adapter configured</span>
+          <span className="status-item">Execution: backend availability checked on Run</span>
         </div>
       </footer>
     </div>
